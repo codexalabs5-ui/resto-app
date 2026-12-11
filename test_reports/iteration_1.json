@@ -1,0 +1,30 @@
+{
+  "summary": "M1 Restaurant Ecosystem fully verified. Backend: existing 18 pytests all pass, plus a new live-URL suite of 9 integration tests covering /me, logout, cross-tenant login (401), RBAC (counter_staff & billing -> 403 on /users and /tenants; super-admin -> 403 on /users; tenant owner -> 403 on /tenants), tenant isolation (users list scoped; cross-tenant GET/DELETE/deactivate -> 404), suspended-tenant login -> 403 on a NEW throwaway tenant (seeded tenants left intact), and rate-limit 429 after 10/minute. Frontend desktop (1280x800): login screen renders, invalid creds show login-server-error, all demo chips log in to correct home, sidebar role-filtering matches spec exactly (owner sees orders/billing/menu/tables/users/branding/settings; counter_staff sees orders+settings; billing sees orders/billing/tables/settings; super-admin sees tenants+settings), sidebar-collapse-toggle works, users-list renders for owner, tenants-grid renders for super-admin, settings-logout-button returns to /login, direct /users for counter_staff and super-admin shows no-access-state. Frontend phone (390x844): bottom tabs tab-orders/tab-menu/tab-tables/tab-more all visible for owner; More screen lists billing/users/branding/settings via more-nav-*; screen-back-button works on stack screens; counter_staff on phone has only tab-orders+tab-more (no Menu/Tables) and /users shows no-access-state; more-logout-button returns to /login.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_m1_live_integration.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "server.py: CORS is wide open (allow_origins=['*']). Fine for dev, tighten via env for prod.",
+    "routes_auth.py:72-80: login_failure audit is written even on unknown-tenant 401 but another is written after provider.authenticate; verify duplicate-row intent is deliberate (currently the unknown_tenant path returns early so there is at most one entry per attempt, which is correct).",
+    "auth.py: current_user re-reads user+tenant on every request (good for immediate deactivation/suspension) but adds 2 DB hits per authenticated call; acceptable for M1, consider cache in later milestones.",
+    "login.tsx leaves DEMO chips in the production bundle; the file comment acknowledges this. Gate behind __DEV__ or env flag before prod release."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_m1_live_integration.py (new)"
+  ],
+  "success_rate": {"backend": "100% (27/27: 18 unit + 9 live integration)", "frontend": "100% (desktop + mobile flows)"},
+  "seed_data_creation": "Created one throwaway tenant with slug test-suspend-<uuid> via super-admin for the suspend-login flow, then deleted it from Mongo after tests. Seeded spice-route/pasta-lane tenants and users were NOT suspended or modified.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Live integration suite is at /app/backend/tests/test_m1_live_integration.py; it uses EXPO_PUBLIC_BACKEND_URL from /app/frontend/.env and includes a rate-limit test that eats login attempts for ~1 minute. Run it with 'pytest tests/test_m1_live_integration.py -o addopts=' because pytest.ini forces xdist loadscope. The suite is safe to re-run; it never suspends the seeded tenants and cleans up the throwaway tenant.",
+  "rca_of_issue": "No bugs found. All seven requested feature groups pass end-to-end."
+}

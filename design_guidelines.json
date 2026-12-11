@@ -1,0 +1,168 @@
+{
+  "app_name": "Restaurant Ecosystem Staff POS",
+  "personality": "1 iOS-Native Clean",
+  "personality_one_liner": "A highly readable, operational, touch-first staff dashboard that lets the restaurant's customized branding shine through.",
+  "color": {
+    "surface": "#F9F9F8",
+    "onSurface": "#1A1A19",
+    "surfaceSecondary": "#FFFFFF",
+    "onSurfaceSecondary": "#1A1A19",
+    "surfaceTertiary": "#F0F0EE",
+    "onSurfaceTertiary": "#4A4A48",
+    "surfaceInverse": "#2A2A28",
+    "onSurfaceInverse": "#FFFFFF",
+    "brand": "#D35400",
+    "brandPrimary": "#D35400",
+    "onBrandPrimary": "#FFFFFF",
+    "brandSecondary": "#E67E22",
+    "onBrandSecondary": "#FFFFFF",
+    "brandTertiary": "#FAD7C3",
+    "onBrandTertiary": "#D35400",
+    "success": "#417505",
+    "onSuccess": "#FFFFFF",
+    "warning": "#F5A623",
+    "onWarning": "#1A1A19",
+    "error": "#D0021B",
+    "onError": "#FFFFFF",
+    "info": "#4A4A48",
+    "onInfo": "#FFFFFF",
+    "border": "#E5E5E3",
+    "borderStrong": "#CCCCCC",
+    "divider": "#E5E5E3",
+    "muted": "#888885"
+  },
+  "typography": {
+    "displayFontFamily": "Plus Jakarta Sans",
+    "textFontFamily": "Plus Jakarta Sans",
+    "scale": {
+      "sm": 12,
+      "base": 14,
+      "lg": 16,
+      "xl": 20,
+      "2xl": 24
+    }
+  },
+  "spacing": {
+    "rule": "Generous touch targets (44pt minimum) with comfortable padding for quick tapping during service.",
+    "xs": 4,
+    "sm": 8,
+    "md": 12,
+    "lg": 16,
+    "xl": 24,
+    "2xl": 32,
+    "3xl": 48
+  },
+  "radius_tokens": {
+    "sm": 6,
+    "md": 12,
+    "lg": 20,
+    "pill": 999
+  },
+  "shadow_tier": 1,
+  "navigation": "responsive_sidebar_and_bottom_tabs",
+  "icon_set": "Phosphor",
+  "glassmorphism": {
+    "enabled": true,
+    "do's": [
+      "Use for sticky table/order filters when content scrolls behind them",
+      "Use for bottom sheet handles and modal scrims",
+      "Use for the mobile bottom tab bar"
+    ],
+    "dont's": [
+      "Do not use on regular data table rows or active order cards to ensure maximum contrast",
+      "Do not use on sidebar navigation elements"
+    ]
+  },
+  "platform_libraries": {
+    "glass": {
+      "ios": "expo-glass-effect",
+      "android": "expo-blur",
+      "low_end_android_fallback": "solid surfaceSecondary"
+    },
+    "image": "expo-image",
+    "blur": "expo-blur",
+    "bottom_sheet": "@gorhom/bottom-sheet",
+    "animation": "react-native-reanimated",
+    "gesture": "react-native-gesture-handler"
+  },
+  "haptics": {
+    "events": {
+      "order_status_change": "success",
+      "primary_action": "light",
+      "tab_switch": "selection",
+      "destructive_action": "heavy",
+      "error_toast": "error"
+    }
+  },
+  "screens": [
+    {
+      "name": "Login",
+      "purpose": "Secure authentication gate for staff and admins.",
+      "states": {
+        "loading": "Spinner on the CTA button.",
+        "empty": "N/A",
+        "error": "Inline text below inputs or toast for invalid credentials."
+      },
+      "layout": "Split screen on tablet/web (image hero on one side, login form centered on the other). Mobile is single column with the hero image forming a top banner (20-30% height) fading into the form surface via a gradient scrim."
+    },
+    {
+      "name": "Tenant Selector (Super Admin)",
+      "purpose": "Allow platform admins to select which restaurant instance to manage.",
+      "states": {
+        "loading": "Skeleton grid of tenant cards.",
+        "empty": "Illustration of an empty storefront with a 'No restaurants assigned' message.",
+        "error": "Toast + Retry button center screen."
+      },
+      "layout": "Responsive grid (2-col tablet, 1-col mobile). Each card displays the tenant logo (fetched via image_selector), restaurant name, and a brandTertiary icon container. Generous padding for easy tapping."
+    },
+    {
+      "name": "Dashboard Shell & Sidebar",
+      "purpose": "The primary navigation vessel framing all staff tasks.",
+      "states": {
+        "loading": "Skeleton sidebar links.",
+        "empty": "N/A",
+        "error": "N/A"
+      },
+      "layout": "Web/Tablet: Fixed collapsible sidebar on the left (260px wide). Top header contains role badge and user profile. Phone: Bottom tabs showing max 4 items (Orders, Menu, Tables, More). 'More' opens a full-screen drawer/menu for remaining links. Tenant logo sits at the top of the sidebar on desktop."
+    },
+    {
+      "name": "Tables & QR (Stub)",
+      "purpose": "Quick visual floor plan or grid to check table availability.",
+      "states": {
+        "loading": "Skeleton table cards.",
+        "empty": "Illustration of empty chairs, 'No tables configured'.",
+        "error": "Full screen retry state."
+      },
+      "layout": "Grid view of tables. Status indicated via color-coded chips (e.g. White for available, Yellow/Warning for active). Large hit targets for fat-finger accuracy."
+    },
+    {
+      "name": "Orders (Stub)",
+      "purpose": "Live feed of active tickets for the kitchen/counter.",
+      "states": {
+        "loading": "Skeleton order rows.",
+        "empty": "Illustration of a clean kitchen counter, 'No active orders'.",
+        "error": "Full screen retry state."
+      },
+      "layout": "Vertical list sorted by urgency. Each card has high-contrast typography, clear stage chip (Pending, Ready), and a large primary action button on the right."
+    }
+  ],
+  "images": {
+    "login_hero_bg": {
+      "url": "https://images.unsplash.com/photo-1538334421852-687c439c92f4?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NDk1NzZ8MHwxfHNlYXJjaHwyfHxtb2Rlcm4lMjByZXN0YXVyYW50JTIwaW50ZXJpb3IlMjBjbGVhbnxlbnwwfHx8fDE3OTIyMTg4Mjd8MA&ixlib=rb-4.1.0&q=85",
+      "alt": "Clean, modern restaurant interior with wooden tables"
+    },
+    "tenant_placeholder_logo": {
+      "url": "https://images.unsplash.com/photo-1738005787790-cdd55b3bddec?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NTY2NzZ8MHwxfHNlYXJjaHwxfHxhYnN0cmFjdCUyMGdlb21ldHJpYyUyMHNoYXBlJTIwbmV1dHJhbCUyMGJhY2tncm91bmR8ZW58MHx8fHwxNzkyMjE4ODI3fDA&ixlib=rb-4.1.0&q=85",
+      "alt": "Abstract geometric shape"
+    }
+  },
+  "instructions_to_main_agent": [
+    "IMPLEMENT MULTI-TENANT BRANDING: Ensure the UI components (like Primary CTAs and active tab indicators) can dynamically accept tenant-specific primary hex colors, falling back to the defined 'brand' token.",
+    "BANNED COLORS (STRICT): Absolutely no blue, purple, indigo, or navy hues anywhere. The default brand color is a warm Terracotta/Rust. Error/Success states use earthy/warm tones (Signal Red, Forest Green) rather than saturated neon colors.",
+    "RESPONSIVE NAVIGATION: You must build a flexible shell. For Web/Tablet, use a collapsible left sidebar (w: 260px). For Phone, use bottom tabs (limit to 4 icons: Orders, Menu, Tables, More) where 'More' opens the rest of the options in a drawer.",
+    "TOUCH TARGETS: Since this is a fast-paced POS/Kitchen environment, enforce strict >=44x44pt hit areas on every button, list row, and tab item. Staff will tap this quickly without looking closely.",
+    "HAPTICS: Hook up haptics to all major state changes (order completion, tab switching) using the predefined haptics block.",
+    "SKELETONS & STATES: Do not leave screens with generic white space. Wire up loading skeletons for the tenant grid and order list. Implement standard toast components for non-blocking success/error messaging.",
+    "IMAGE SCRIM: On the mobile login screen, apply a top-to-bottom transparent-to-surfaceInverse linear gradient scrim over the hero image to ensure the form overlay is 100% legible."
+  ]
+}

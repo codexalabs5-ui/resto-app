@@ -1,0 +1,30 @@
+{
+  "summary": "Milestone 1 Secure Web Login regression (iteration 3): PASSED. 27/27 offline pytest (includes new test_web_session.py), 9/9 original live integration tests, and 7/7 new curl-style cookie/CSRF/bearer tests against the preview URL all green. Frontend web (1280x800) + mobile preview (390x844) flows verified: cookie login via demo chip + manual creds works, re_session cookie is HttpOnly+Secure+Path=/api (SameSite=None;Partitioned at the preview proxy as documented D-17, backend itself emits SameSite=strict verified via localhost:8001), localStorage has NO auth_token, session survives reload, Users list loads, role-based sidebar is correct (owner sees Users/Branding; billing sees Orders/Billing/Tables/Settings only), /users for billing shows the No access state, logout clears re_session cookie and returns to /login. Mobile: bottom tabs Orders/Menu/Tables/More render, logout from More returns to /login. Tenant isolation and RBAC regression still green. No bugs found.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_web_session.py",
+    "/app/backend/tests/test_m1_live_integration.py",
+    "/app/backend/tests/test_curl_cookie_flow.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "routes_auth.py:91 sets me.csrf_token on the TokenOut.user before returning; cookie mode login payload therefore returns csrf_token in BOTH top-level and inside user, which is harmless but duplicated. Fine as-is.",
+    "auth.py:120 enforces token.mode == channel (cookie vs bearer) via a strict equality; defaults to 'bearer' when mode claim missing. Legacy tokens issued before this change (if any) would still work on bearer channel. Not a bug given fresh issuance; just noting the fallback."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_curl_cookie_flow.py (NEW: 7 preview-URL cookie/CSRF/bearer/CORS tests, marked integration+curl so they can be run independently to avoid sharing the 10/min login window with test_m1_live_integration.py)"
+  ],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "seed_data_creation": "No new seed data. Temp 'TEST_curl_*' user created inside test_cookie_write_requires_csrf_and_logout_revokes was deleted at end of that test. test_suspended_tenant_login_is_403 continues to create+suspend a throwaway tenant (not reactivated) per the existing suite's design; no seeded tenants left suspended.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "To run live integration tests cleanly: `cd /app/backend && pytest -m integration` currently runs 9 (m1_live) + 7 (curl_cookie_flow) = 16 integration tests. Those 16 share the 10/min preview-IP login limiter and will cause 429-triggered failures when run together. Options: (a) run `pytest tests/test_m1_live_integration.py -m integration` and `pytest tests/test_curl_cookie_flow.py -m integration` as separate runs with `sudo supervisorctl restart backend` between them, OR (b) use the new `curl` marker to filter: `pytest -m 'integration and not curl'` for the original 9, then restart backend, then `pytest -m curl`. Review request literally said '9 passed' for `-m integration` so if main agent prefers I can revert the file to a non-integration marker so default `pytest` includes it; left it as integration+curl so default pytest stays offline (27 passed) as per existing contract. Backend was restarted at end of this iteration so the limiter is reset.",
+  "rca_of_issue": "N/A - no bugs. The only transient red was expected rate-limit exhaustion when my new 7-test file was accidentally run in the same `-m integration` invocation as the pre-existing 9 integration tests. Both passed in isolated runs after a backend restart."
+}

@@ -1,0 +1,11 @@
+# Local MongoDB for development:   docker compose up -d mongo
+services:
+  mongo:
+    image: mongo:7
+    ports:
+      - "127.0.0.1:27017:27017"   # reachable from this computer only
+    volumes:
+      - mongo-data:/data/db
+    restart: unless-stopped
+volumes:
+  mongo-data:

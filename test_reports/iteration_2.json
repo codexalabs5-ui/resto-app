@@ -1,0 +1,33 @@
+{
+  "summary": "Cleanup/regression pass verified. Backend: `cd /app/backend && pytest` -> 18 passed (integration auto-deselected). `pytest -m integration` -> 9 passed (/me, logout + cross-tenant 401, RBAC 403s for counter/billing/super/owner, tenant isolation list+GET/POST deactivate/DELETE 404, suspend-flow 403 on throwaway tenant, rate-limit 429). Live login via preview URL confirmed working for super-admin and seeded roles. Static check: no imports of jose/passlib/motor anywhere under /app/backend (grep clean); installed packages match requirements.txt exactly (fastapi 0.143.3, starlette 1.8.0, uvicorn 0.54.0, PyJWT 2.15.1, bcrypt 5.0.0, pymongo 4.19.0). Frontend desktop (1280x800): bundle loads after package removals, demo chip + manual login as spice-route owner succeeds (/orders), full sidebar renders (Orders, Billing, Menu, Tables & QR, Users, Branding, Settings), icons present, logout works. Frontend phone (390x844): bundle loads, login works, bottom tabs tab-orders/tab-menu/tab-tables/tab-more all visible for owner, More screen exposes more-nav-billing/users/branding/settings and more-logout-button, logout returns to /login. No console errors observed.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_m1_live_integration.py",
+    "/app/backend/tests/test_auth.py",
+    "/app/backend/tests/test_platform.py",
+    "/app/backend/tests/test_tenant_isolation.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [
+    "Minor: pytest warns `PytestUnknownMarkWarning: Unknown pytest.mark.order` at test_m1_live_integration.py:178. Either install pytest-ordering or register the mark in pytest.ini (markers = order) to silence; functional behavior is unaffected because the test is already defined last in file order."
+  ],
+  "critical_code_review_comments": [
+    "requirements.txt is correctly runtime-only; dev deps isolated in requirements-dev.txt - good.",
+    "conftest.py cleanly uses AsyncClient + ASGITransport so unit tests are offline and the integration suite is gated by the `integration` marker - matches the review request intent.",
+    "No regression in auth.py (PyJWT with HS256 + iss/aud/exp/iat/sub required) and no leftover passlib/jose imports; bcrypt direct-use preserves prior seeded hashes (seeded logins succeed on live URL).",
+    "app_core/db.py now uses PyMongo AsyncMongoClient; server.py lifespan close and seed.py client close are referenced in review and confirmed by passing full suite + live integration (no connection leaks observed across 27 tests)."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "100% (27/27: 18 unit + 9 live integration)", "frontend": "100% (desktop + mobile smoke)"},
+  "seed_data_creation": "Integration suite created transient `test-suspend-<uuid>` tenants during the suspend check; cleaned up 3 leftover rows via mongosh after test run. Seeded spice-route / pasta-lane tenants and users were NOT suspended or modified.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Cleanup pass (python-jose->PyJWT, passlib->bcrypt, Motor->PyMongo AsyncMongoClient, FastAPI 0.143.3) is fully regression-clean. Live integration tests pace >10 logins/min; always restart `backend` via supervisorctl after `-m integration` to reset the in-memory slowapi limiter (done at end of this run). Throwaway suspend-flow tenants accumulate in Mongo across runs; prune with `db.tenants.deleteMany({slug: /^test-suspend-/})` on `restaurant_ecosystem`.",
+  "rca_of_issue": "No bugs found. All review-request assertions (library replacements, no behaviour change, 18 unit + 9 integration pass, frontend bundles after package removals on web + mobile) pass end-to-end."
+}
