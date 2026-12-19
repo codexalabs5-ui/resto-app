@@ -1,8 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
-import { Text, useWindowDimensions, View } from "react-native";
+import { useRouter } from "expo-router";
+import { useState } from "react";
+import { Pressable, Text, TextInput, useWindowDimensions, View } from "react-native";
 
-import { api, Tenant } from "@/src/api";
+import { api, formatPaise, Tenant, TenantRow } from "@/src/api";
 import { useAuth } from "@/src/auth";
+import { accessLabel } from "@/src/access";
+import { Chips } from "@/src/components/forms";
 import { ScreenShell } from "@/src/components/screen-shell";
 import { Button, EmptyState, Skeleton } from "@/src/components/ui";
 import { canSee, WIDE_BREAKPOINT } from "@/src/navigation";
@@ -14,17 +18,32 @@ const MODE_LABEL: Record<Tenant["payment_mode"], string> = {
   PAY_LATER_ONLY: "Pay later only",
 };
 
+type Filter = "all" | "trial" | "paid" | "comp" | "not_live" | "suspended";
+const FILTERS: { value: Filter; label: string }[] = [
+  { value: "all", label: "All" }, { value: "trial", label: "On trial" }, { value: "paid", label: "Paying" },
+  { value: "comp", label: "Free" }, { value: "not_live", label: "Not live" }, { value: "suspended", label: "Suspended" },
+];
+
 export default function Tenants() {
   const { user } = useAuth();
   const { width } = useWindowDimensions();
   const styles = useStyles();
   const { colors } = useTheme();
+  const router = useRouter();
   const cols = width >= WIDE_BREAKPOINT ? 2 : 1;
+  const [filter, setFilter] = useState<Filter>("all");
+  const [search, setSearch] = useState("");
   const q = useQuery({
-    queryKey: ["tenants"],
-    queryFn: () => api<Tenant[]>("/tenants"),
+    queryKey: ["tenants", filter, search.trim()],
+    queryFn: () => {
+      const qs = new URLSearchParams();
+      if (filter !== "all") qs.set("status", filter);
+      if (search.trim()) qs.set("q", search.trim());
+      return api<TenantRow[]>(`/platform/tenants${qs.toString() ? `?${qs}` : ""}`);
+    },
     enabled: canSee(user?.role, "tenants"),
   });
+  const toneColor = { ok: colors.success, warn: colors.warning, bad: colors.error };
   const cardWidth = cols === 2 ? "48.5%" : "100%";
 
   return (
@@ -35,7 +54,10 @@ export default function Tenants() {
       navKey="tenants"
       refreshing={q.isRefetching}
       onRefresh={() => void q.refetch()}
+      toolbar={<Chips testIDPrefix="tenants-filter" value={filter} onChange={setFilter} options={FILTERS} />}
     >
+      <TextInput testID="tenants-search-input" value={search} onChangeText={setSearch} placeholder="Search name, code or city"
+        placeholderTextColor={colors.muted} style={styles.search} autoCapitalize="none" autoCorrect={false} />
       {q.isLoading ? (
         <View style={styles.grid}>
           {[0, 1].map((i) => (
@@ -51,30 +73,34 @@ export default function Tenants() {
           action={<Button testID="tenants-retry-button" label="Retry" onPress={() => void q.refetch()} />}
         />
       ) : !q.data?.length ? (
-        <EmptyState testID="tenants-empty-state" icon="store-outline" title="No restaurants yet" message="Onboard a tenant to get started." />
+        <EmptyState testID="tenants-empty-state" icon="store-outline" title="No restaurants here"
+          message={filter === "all" && !search ? "Restaurants appear here when they sign up." : "Nothing matches this filter."} />
       ) : (
         <View style={styles.grid} testID="tenants-grid">
-          {q.data.map((t) => (
-            <View key={t.id} style={[styles.card, { width: cardWidth }]} testID={`tenant-card-${t.slug}`}>
-              <View style={[styles.logo, { backgroundColor: t.primary_color }]}>
-                <Text style={styles.logoText}>{t.name.charAt(0)}</Text>
-              </View>
-              <View style={styles.flex}>
-                <Text style={styles.name} numberOfLines={1}>
-                  {t.name}
-                </Text>
-                <Text style={styles.slug}>/{t.slug}</Text>
-                <View style={styles.tags}>
-                  <View style={styles.tag}>
-                    <Text style={styles.tagText}>{MODE_LABEL[t.payment_mode]}</Text>
-                  </View>
-                  <View style={[styles.tag, { backgroundColor: t.suspended ? colors.error : colors.success }]}>
-                    <Text style={[styles.tagText, { color: colors.onSuccess }]}>{t.suspended ? "Suspended" : "Active"}</Text>
+          {q.data.map((t) => {
+            const tag = accessLabel(t);
+            return (
+              <Pressable key={t.id} style={[styles.card, { width: cardWidth }]} testID={`tenant-card-${t.slug}`}
+                onPress={() => router.push({ pathname: "/restaurant/[id]", params: { id: t.id } })}>
+                <View style={[styles.logo, { backgroundColor: t.primary_color }]}>
+                  <Text style={styles.logoText}>{t.name.charAt(0)}</Text>
+                </View>
+                <View style={styles.flex}>
+                  <Text style={styles.name} numberOfLines={1}>{t.name}</Text>
+                  <Text style={styles.slug} numberOfLines={1}>/{t.slug}{t.city ? ` · ${t.city}` : ""}{t.owner_name ? ` · ${t.owner_name}` : ""}</Text>
+                  <View style={styles.tags}>
+                    <View style={[styles.tag, { backgroundColor: toneColor[tag.tone] }]}>
+                      <Text style={[styles.tagText, { color: tag.tone === "warn" ? colors.onWarning : colors.onSuccess }]}>{tag.text}</Text>
+                    </View>
+                    <View style={styles.tag}>
+                      <Text style={styles.tagText}>{t.plan_name ?? "No plan"} · {formatPaise(t.monthly_total_paise)}/mo</Text>
+                    </View>
+                    <View style={styles.tag}><Text style={styles.tagText}>{MODE_LABEL[t.payment_mode]}</Text></View>
                   </View>
                 </View>
-              </View>
-            </View>
-          ))}
+              </Pressable>
+            );
+          })}
         </View>
       )}
     </ScreenShell>
@@ -83,6 +109,10 @@ export default function Tenants() {
 
 const useStyles = makeStyles((c) => ({
   grid: { flexDirection: "row", flexWrap: "wrap", gap: spacing.lg },
+  search: {
+    minHeight: 44, borderWidth: 1, borderColor: c.border, borderRadius: radius.md, paddingHorizontal: spacing.md,
+    backgroundColor: c.surfaceSecondary, color: c.onSurface, fontSize: fontSize.base, marginBottom: spacing.lg,
+  },
   card: {
     flexDirection: "row",
     gap: spacing.lg,

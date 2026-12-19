@@ -14,6 +14,7 @@ from .models_menu import (
     ItemIn, ItemOut, ItemPatch, UploadOut, out,
 )
 from .money import line_tax
+from .plans import enforce_limit
 from .repository import TenantRepo
 from .storage import CONTENT_TYPES, KEY_RE, get_storage, new_key, public_url
 
@@ -49,6 +50,7 @@ async def list_counters(p: Staff):
 
 @router.post("/counters", response_model=CounterOut, status_code=201)
 async def create_counter(body: CounterIn, p: Admin):
+    await enforce_limit(TenantRepo(p), "counters")
     doc = {"_id": new_id(), "name": body.name, "name_lower": body.name.lower(), "active": body.active, "created_at": utcnow()}
     try:
         return out(CounterOut, await TenantRepo(p).insert("counters", doc))

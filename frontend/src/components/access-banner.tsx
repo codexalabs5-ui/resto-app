@@ -19,11 +19,14 @@ export function AccessBanner() {
   let tone: "error" | "warning" | "info" | null = null;
   let text = "";
   let action: { label: string; go: () => void } | null = null;
-  if (a.blockers.includes("trial_ended") || a.blockers.includes("subscription_ended")) {
+  const ended = a.blockers.find((b) => b === "trial_ended" || b === "subscription_ended" || b === "free_access_ended");
+  if (ended) {
     tone = "error";
-    text = a.blockers.includes("trial_ended")
-      ? "Your free trial has ended. Customers can't order by QR until you subscribe. Contact us to continue."
-      : "Your subscription has ended. Customers can't order by QR until it's renewed.";
+    text = {
+      trial_ended: "Your free trial has ended. Customers can't order by QR until you subscribe. Contact us to continue.",
+      subscription_ended: "Your subscription has ended. Customers can't order by QR until it's renewed.",
+      free_access_ended: "Your free access has ended. Customers can't order by QR until you subscribe. Contact us to continue.",
+    }[ended];
   } else if (a.blockers.includes("email_unverified")) {
     tone = "warning";
     text = isOwner ? "Verify your email to start taking QR orders." : "QR ordering starts once the owner verifies their email.";

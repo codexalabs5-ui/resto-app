@@ -27,6 +27,8 @@ async def init_indexes() -> None:
                                 partialFilterExpression={"self_signup": True})
     await db.users.create_index("phone", unique=True, name="one_signup_per_phone",
                                 partialFilterExpression={"self_signup": True})
+    # S3a price plans: names unique (case-insensitive).
+    await db.plans.create_index("name_lower", unique=True)
     # Email verification codes (stored hashed); MongoDB deletes each one once it has expired.
     await db.email_codes.create_index("expires_at", expireAfterSeconds=0)
     await db.email_codes.create_index([("user_id", 1), ("created_at", -1)])

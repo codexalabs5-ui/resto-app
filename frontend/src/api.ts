@@ -28,11 +28,37 @@ export type Access = {
   plan: "trial" | "paid" | "comp";
   trial_ends_at: string | null;
   paid_until: string | null;
+  comp_until: string | null;
   days_left: number | null;
   email_verified: boolean;
   live: boolean;
-  blockers: ("suspended" | "email_unverified" | "trial_ended" | "subscription_ended")[];
+  blockers: ("suspended" | "email_unverified" | "trial_ended" | "subscription_ended" | "free_access_ended")[];
 };
+
+// S3a: fixed monthly price plans and each restaurant's charges (set by the platform admin).
+export type Limits = { tables: number | null; staff: number | null; counters: number | null };
+export type Plan = {
+  id: string; name: string; description: string; monthly_paise: number; yearly_paise: number | null;
+  limits: Limits; active: boolean; restaurants: number; created_at: string;
+};
+export type Discount = { kind: "percent" | "amount"; value: number; until: string | null; label: string };
+export type Charge = { id: string; name: string; amount_paise: number; kind: "monthly" | "one_time"; added_at: string };
+export type Charges = {
+  plan: Plan | null; price_override_paise: number | null; discount: Discount | null; discount_active: boolean;
+  extra_charges: Charge[]; lines: { label: string; amount_paise: number }[]; monthly_total_paise: number;
+  one_time_total_paise: number; free: boolean; note: string | null;
+};
+export type TenantRow = Tenant & {
+  city: string | null; plan_name: string | null; monthly_total_paise: number; owner_name: string | null; owner_email: string | null;
+};
+export type TenantDetail = {
+  tenant: Tenant; city: string | null; source: string | null;
+  users: { id: string; name: string; email: string; phone: string | null; role: Role; disabled: boolean }[];
+  counts: { tables: number; staff: number; counters: number; menu_items: number; orders_30d: number };
+  charges: Charges;
+  history: { event: string; at: string; by: string | null; meta: Record<string, unknown> }[];
+};
+export type Subscription = { access: Access; charges: Charges; usage: { tables: number; staff: number; counters: number } };
 
 export type Me = {
   id: string;
@@ -62,6 +88,7 @@ export type Tenant = {
   primary_color: string;
   suspended: boolean;
   created_at: string;
+  access?: Access | null;
 };
 
 export type User = {
@@ -130,6 +157,7 @@ export const fileUrl = (path?: string | null) => (path ? `${process.env.EXPO_PUB
 
 // Money is integer paise end to end; these never use floating point.
 export function formatPaise(paise: number): string {
+  if (paise < 0) return `-${formatPaise(-paise)}`; // discounts, round-off
   const p = paise % 100;
   const rupees = (paise - p) / 100;
   return `₹${rupees.toLocaleString("en-IN")}.${String(p).padStart(2, "0")}`;

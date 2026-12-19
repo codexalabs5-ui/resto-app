@@ -5,7 +5,7 @@ A restaurant takes customer (QR) orders only while it is LIVE:
   a free trial is running, OR a paid subscription is running, OR the platform admin gave it a free plan ("comp").
 Staff can always sign in, so an owner whose trial ended can still see bills and renew.
 
-plan: "trial" | "paid" | "comp". Restaurants created before plans existed have no `plan` and count as "comp" (D-54).
+plan: "trial" | "paid" | "comp" (free access, for good or until `comp_until`). Restaurants created before plans existed have no `plan` and count as "comp" (D-54).
 """
 import math
 from datetime import datetime, timedelta, timezone
@@ -31,20 +31,21 @@ def access(tenant: dict, now: Optional[datetime] = None) -> dict:
     now = now or utcnow()
     plan = tenant.get("plan", COMP)
     trial_ends, paid_until = _aware(tenant.get("trial_ends_at")), _aware(tenant.get("paid_until"))
+    comp_until = _aware(tenant.get("comp_until"))  # free access for a time; None = free for good
     email_ok = tenant.get("source") != "self_signup" or bool(tenant.get("email_verified"))
-    running = plan == COMP or bool(trial_ends and now < trial_ends) or bool(paid_until and now < paid_until)
+    running = (plan == COMP and (comp_until is None or now < comp_until)) or bool(trial_ends and now < trial_ends) or bool(paid_until and now < paid_until)
     blockers = []
     if tenant.get("suspended"):
         blockers.append("suspended")
     if not email_ok:
         blockers.append("email_unverified")
     if not running:
-        blockers.append("trial_ended" if plan == TRIAL else "subscription_ended")
+        blockers.append({TRIAL: "trial_ended", COMP: "free_access_ended"}.get(plan, "subscription_ended"))
     days_left = None
-    end = paid_until if plan == PAID else trial_ends if plan == TRIAL else None
+    end = {PAID: paid_until, TRIAL: trial_ends, COMP: comp_until}.get(plan)
     if end:
         days_left = max(0, math.ceil((end - now).total_seconds() / 86400))
-    return {"plan": plan, "trial_ends_at": trial_ends, "paid_until": paid_until, "days_left": days_left,
+    return {"plan": plan, "trial_ends_at": trial_ends, "paid_until": paid_until, "comp_until": comp_until, "days_left": days_left,
             "email_verified": email_ok, "live": not blockers, "blockers": blockers}
 
 

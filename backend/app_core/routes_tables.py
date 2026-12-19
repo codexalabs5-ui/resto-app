@@ -20,6 +20,7 @@ from .models import Principal, Role, new_id, utcnow
 from .models_menu import TableIn, TableOut, TablePatch, out
 from .orders import resolve
 from .ratelimit import ip_table_key
+from .plans import enforce_limit
 from .repository import TenantRepo
 from .routes_auth import limiter
 from .storage import get_storage, public_url
@@ -59,6 +60,7 @@ async def list_tables(p: Viewer):
 @router.post("/tables", response_model=TableOut, status_code=201)
 async def create_table(body: TableIn, p: Admin):
     repo = TenantRepo(p)
+    await enforce_limit(repo, "tables")
     doc = {"_id": new_id(), **body.model_dump(), "qr_token": new_token(), "created_at": utcnow(), "token_rotated_at": None}
     try:
         return _out(await repo.insert("tables", doc), await _slug(repo))

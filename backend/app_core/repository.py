@@ -270,6 +270,10 @@ class CatalogRepo:
     async def get_theme(self, theme_id: str) -> Optional[dict]:
         return await db.themes.find_one({"_id": theme_id})
 
+    async def get_plan(self, plan_id: Optional[str]) -> Optional[dict]:
+        """S3a price plans are platform-level (like themes): any tenant may read its own assigned plan."""
+        return await db.plans.find_one({"_id": plan_id}) if plan_id else None
+
     async def upsert_theme(self, definition: dict) -> None:
         await db.themes.replace_one({"_id": definition["id"]}, {"_id": definition["id"], **definition}, upsert=True)
 
@@ -290,6 +294,45 @@ class PlatformRepo:
 
     async def get_tenant(self, tenant_id: str) -> Optional[dict]:
         return await db.tenants.find_one({"_id": tenant_id})
+
+    # ---- S3a: price plans (platform-level) and each restaurant's plan / charges ----
+    async def list_plans(self) -> list[dict]:
+        return await db.plans.find({}).sort("monthly_paise", 1).to_list(200)
+
+    async def insert_plan(self, doc: dict) -> None:
+        await db.plans.insert_one(doc)  # DuplicateKeyError on a taken name
+
+    async def update_plan(self, plan_id: str, fields: dict) -> Optional[dict]:
+        return await db.plans.find_one_and_update({"_id": plan_id}, {"$set": fields}, return_document=ReturnDocument.AFTER)
+
+    async def tenants_on_plan(self, plan_id: str) -> int:
+        return await db.tenants.count_documents({"plan_id": plan_id})
+
+    async def update_tenant(self, tenant_id: str, set_: dict, unset: Optional[list] = None) -> Optional[dict]:
+        ops: dict = {"$set": {**set_, "updated_at": utcnow()}}
+        if unset:
+            ops["$unset"] = {k: "" for k in unset}
+        return await db.tenants.find_one_and_update({"_id": tenant_id}, ops, return_document=ReturnDocument.AFTER)
+
+    async def push_charge(self, tenant_id: str, charge: dict) -> Optional[dict]:
+        return await db.tenants.find_one_and_update({"_id": tenant_id}, {"$push": {"extra_charges": charge}},
+                                                    return_document=ReturnDocument.AFTER)
+
+    async def pull_charge(self, tenant_id: str, charge_id: str) -> Optional[dict]:
+        return await db.tenants.find_one_and_update({"_id": tenant_id, "extra_charges.id": charge_id},
+                                                    {"$pull": {"extra_charges": {"id": charge_id}}}, return_document=ReturnDocument.AFTER)
+
+    async def tenant_users(self, tenant_id: str) -> list[dict]:
+        return await db.users.find({"tenant_id": tenant_id}, {"password_hash": 0}).sort("created_at", 1).to_list(500)
+
+    async def tenant_counts(self, tenant_id: str, since) -> dict:
+        q = {"tenant_id": tenant_id}
+        return {"tables": await db.tables.count_documents(q), "staff": await db.users.count_documents(q),
+                "counters": await db.counters.count_documents(q), "menu_items": await db.menu_items.count_documents(q),
+                "orders_30d": await db.orders.count_documents({**q, "created_at": {"$gte": since}})}
+
+    async def tenant_history(self, tenant_id: str, events: list[str], limit: int = 50) -> list[dict]:
+        return await db.audit_logs.find({"tenant_id": tenant_id, "event": {"$in": events}}).sort("created_at", -1).to_list(limit)
 
     async def set_suspended(self, tenant_id: str, suspended: bool) -> Optional[dict]:
         r = await db.tenants.update_one({"_id": tenant_id}, {"$set": {"suspended": suspended}})

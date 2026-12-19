@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Text, View } from "react-native";
 
-import { api, ROLE_LABEL } from "@/src/api";
+import { api, formatPaise, ROLE_LABEL, Subscription } from "@/src/api";
 import { useAuth } from "@/src/auth";
 import { Chips, ErrorBox } from "@/src/components/forms";
 import { PresenceSettings } from "@/src/components/presence-settings";
@@ -32,6 +32,7 @@ export default function Settings() {
           </View>
         ))}
       </View>
+      {["owner", "admin"].includes(user.role) ? <SubscriptionCard /> : null}
       {["owner", "admin", "billing"].includes(user.role) ? <SessionLength canEdit={user.role !== "billing"} /> : null}
       {["owner", "admin", "billing"].includes(user.role) ? <ServiceCharge canEdit={user.role !== "billing"} /> : null}
       {["owner", "admin", "billing"].includes(user.role) ? <PaymentSettings canEdit={user.role !== "billing"} /> : null}
@@ -124,7 +125,39 @@ function PaymentSettings({ canEdit }: { canEdit: boolean }) {
   );
 }
 
+// S3a: the restaurant's plan, monthly charge and limits, as set by the platform admin (read-only here).
+function SubscriptionCard() {
+  const styles = useStyles();
+  const q = useQuery({ queryKey: ["subscription"], queryFn: () => api<Subscription>("/subscription") });
+  if (!q.data) return null;
+  const { access: a, charges: c, usage } = q.data;
+  const status = a.plan === "trial" ? `Free trial · ${a.days_left} days left` : a.plan === "paid" ? `Paid · renews in ${a.days_left} days`
+    : a.days_left !== null ? `Free access · ${a.days_left} days left` : "Free access";
+  const lim = c.plan?.limits;
+  const use = (k: "tables" | "staff" | "counters", label: string) => `${usage[k]}${lim?.[k] != null ? ` of ${lim[k]}` : ""} ${label}`;
+  return (
+    <View style={[styles.card, styles.pad]} testID="settings-subscription">
+      <Text style={styles.value}>Subscription</Text>
+      <Text style={styles.hint} testID="settings-subscription-status">{a.live ? status : `${status} · QR ordering paused`}</Text>
+      {c.lines.map((l, i) => (
+        <View key={i} style={styles.subLine}>
+          <Text style={styles.subLabel}>{l.label}</Text>
+          <Text style={styles.subLabel}>{formatPaise(l.amount_paise)}</Text>
+        </View>
+      ))}
+      <View style={styles.subLine}>
+        <Text style={styles.value}>Monthly total</Text>
+        <Text style={styles.value} testID="settings-subscription-total">{c.free ? "Free" : `${formatPaise(c.monthly_total_paise)} + GST`}</Text>
+      </View>
+      <Text style={styles.hint}>{[use("tables", "tables"), use("staff", "staff"), use("counters", "counters")].join(" · ")}</Text>
+      <Text style={styles.hint}>To change your plan, contact us.</Text>
+    </View>
+  );
+}
+
 const useStyles = makeStyles((c) => ({
+  subLine: { flexDirection: "row", justifyContent: "space-between", gap: spacing.md },
+  subLabel: { fontSize: fontSize.base, color: c.onSurface },
   card: { backgroundColor: c.surfaceSecondary, borderRadius: radius.md, borderWidth: 1, borderColor: c.border },
   row: { minHeight: 52, flexDirection: "row", alignItems: "center", paddingHorizontal: spacing.lg, gap: spacing.md },
   divider: { borderTopWidth: 1, borderTopColor: c.divider },

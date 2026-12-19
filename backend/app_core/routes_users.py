@@ -10,6 +10,7 @@ from pymongo.errors import DuplicateKeyError
 
 from .auth import hash_password, require_roles
 from .models import Principal, Role, UserCreate, UserOut, UserPatch, new_id, utcnow
+from .plans import enforce_limit
 from .repository import TenantRepo
 
 router = APIRouter()
@@ -47,6 +48,7 @@ async def create_user(
     if body.role == Role.OWNER and p.role != Role.OWNER:
         raise HTTPException(status_code=403, detail="Only an owner can add owners")
     await _check_counters(repo, body.counter_ids)
+    await enforce_limit(repo, "staff")
     doc = {
         "_id": new_id(),
         "email": body.email,

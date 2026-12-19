@@ -7,7 +7,7 @@ export const usesNativeTabs = Platform.OS === "ios" && parseInt(String(Platform.
 // Width at which the sidebar replaces bottom tabs (tablet / web).
 export const WIDE_BREAKPOINT = 768;
 
-export type NavKey = "orders" | "billing" | "menu" | "tables" | "users" | "branding" | "settings" | "tenants";
+export type NavKey = "plans" | "orders" | "billing" | "menu" | "tables" | "users" | "branding" | "settings" | "tenants";
 
 export type NavItem = { key: NavKey; label: string; icon: string; href: string; roles: Role[] };
 
@@ -16,6 +16,7 @@ const STAFF: Role[] = ["owner", "admin", "billing", "counter_staff"];
 // Single source of truth for which role sees which section (sidebar, tabs, More, screen guards).
 export const NAV_ITEMS: NavItem[] = [
   { key: "tenants", label: "Restaurants", icon: "store-outline", href: "/tenants", roles: ["platform_super_admin"] },
+  { key: "plans", label: "Plans & pricing", icon: "tag-outline", href: "/plans", roles: ["platform_super_admin"] },
   { key: "orders", label: "Orders", icon: "receipt-text-outline", href: "/orders", roles: STAFF },
   { key: "billing", label: "Billing", icon: "cash-register", href: "/billing", roles: ["owner", "admin", "billing"] },
   { key: "menu", label: "Menu", icon: "silverware-fork-knife", href: "/menu", roles: ["owner", "admin"] },

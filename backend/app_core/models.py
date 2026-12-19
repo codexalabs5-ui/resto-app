@@ -33,6 +33,7 @@ class AccessOut(BaseModel):
     plan: Literal["trial", "paid", "comp"]
     trial_ends_at: Optional[datetime] = None
     paid_until: Optional[datetime] = None
+    comp_until: Optional[datetime] = None
     days_left: Optional[int] = None
     email_verified: bool
     live: bool

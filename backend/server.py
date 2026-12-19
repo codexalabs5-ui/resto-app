@@ -23,6 +23,7 @@ from app_core.sweep import start_scheduler
 from app_core.themes import install_builtin_themes
 from app_core.routes_orders import router as orders_router
 from app_core.routes_tables import router as tables_router
+from app_core.routes_platform import router as platform_router
 from app_core.routes_signup import router as signup_router
 from app_core.routes_tenants import router as tenants_router
 from app_core.routes_users import router as users_router
@@ -62,6 +63,7 @@ api = APIRouter(prefix="/api")
 api.include_router(auth_router, tags=["auth"])
 api.include_router(signup_router, tags=["signup"])
 api.include_router(tenants_router, tags=["tenants"])
+api.include_router(platform_router, tags=["platform"])
 api.include_router(users_router, tags=["users"])
 api.include_router(menu_router, tags=["menu"])
 api.include_router(tables_router, tags=["tables"])
