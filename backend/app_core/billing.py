@@ -234,14 +234,20 @@ async def refund_payment(repo: TenantRepo, bill_id: str, index: int, amount: int
     done = pay.get("refunded_paise")
     if amount > pay["amount_paise"] - (done or 0):
         raise HTTPException(status_code=422, detail=f"That's more than the refundable {format_inr(pay['amount_paise'] - (done or 0))}.")
-    rec = {"payment_index": index, "amount_paise": amount, "reason": reason, "at": utcnow(), "by": actor(repo)}
+    rec = {"id": new_id(), "payment_index": index, "amount_paise": amount, "reason": reason, "at": utcnow(), "by": actor(repo)}
     nb = await repo.modify("bills", bill_id, {"status": ISSUED, f"payments.{index}.refunded_paise": done},
                            {"$inc": {"paid_paise": -amount, "balance_paise": amount, f"payments.{index}.refunded_paise": amount},
                             "$push": {"refunds": rec}})
     if not nb:
         raise HTTPException(status_code=409, detail="This bill just changed. Please refresh and try again.")
     if pay.get("online_payment_id"):  # pay-first UPI: refund through the provider too
-        await get_provider().refund(pay["reference"], amount)
+        try:
+            await get_provider().refund(pay["reference"], amount)
+        except Exception:  # the gateway refused: undo the bill change, so the bill never shows money that wasn't returned
+            await repo.modify("bills", bill_id, {"refunds.id": rec["id"]},
+                              {"$inc": {"paid_paise": amount, "balance_paise": -amount, f"payments.{index}.refunded_paise": -amount},
+                               "$pull": {"refunds": {"id": rec["id"]}}})
+            raise HTTPException(status_code=502, detail="The refund didn't go through, so nothing was refunded. Please try again.")
         await repo.increment("online_payments", pay["online_payment_id"], "refunded_paise", amount)
     await repo.audit("payment_refunded", {"bill_id": bill_id, "number": b["number"], "method": pay["method"], "amount_paise": amount, "reason": reason})
     return nb

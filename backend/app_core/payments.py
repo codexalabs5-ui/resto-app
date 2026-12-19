@@ -128,30 +128,55 @@ async def _apply_event(repo: TenantRepo, prov: PaymentProvider, ref: str, kind: 
     paid = {"status": PAID, "received_paise": amount, "paid_at": utcnow()}
     p = await repo.update_where("online_payments", pay["_id"], {"status": CREATED},
                                 {**paid, "flag": AMOUNT_MISMATCH if amount != pay["amount_paise"] else None})
-    if not p:
-        if pay["status"] == PAID and not pay.get("flag"):
-            # Already paid. If an earlier attempt crashed before the order was updated or released, finish the job now.
-            await repo.update_where("orders", pay["order_id"], {"state": PENDING_PAYMENT}, {"payment_status": PAID})
-            return "paid" if await release_if_ready(repo, pay["order_id"]) else "ignored"
-        late = LATE_FLAG.get(pay["status"])
-        if late and await repo.update_where("online_payments", pay["_id"], {"status": pay["status"]}, {**paid, "flag": late}):
-            o = await repo.get("orders", pay["order_id"])
-            hold = {"state": PAYMENT_HOLD} if o["state"] == PENDING_PAYMENT else {}  # never released automatically
-            await repo.update("orders", pay["order_id"], {**hold, "payment_status": PAID, "payment_flag": late, "payment_id": pay["_id"]})
-            await repo.audit("payment_flagged", {**meta, "flag": late, "amount_paise": amount})
+    if p:
+        if p["flag"]:
+            await repo.audit("payment_flagged", {**meta, "flag": AMOUNT_MISMATCH, "amount_paise": amount, "expected_paise": p["amount_paise"]})
+            return await _flag_order(repo, p, AMOUNT_MISMATCH)
+        await repo.audit("payment_received", {**meta, "amount_paise": amount})
+        return await _settle_paid(repo, p, fresh=True)
+    # The compare-and-set lost: another delivery of this event (or an expiry) changed the payment. Re-read it, never
+    # trust the copy read above: a concurrent redelivery must not mark this event done as "ignored" half-way.
+    pay = await repo.get("online_payments", pay["_id"])
+    if pay["status"] == PAID:
+        # Already paid. An earlier delivery may have crashed before the order was updated: finish the job now.
+        return await _flag_order(repo, pay, pay["flag"]) if pay.get("flag") else await _settle_paid(repo, pay, fresh=False)
+    late = LATE_FLAG.get(pay["status"])
+    if late and await repo.update_where("online_payments", pay["_id"], {"status": pay["status"]}, {**paid, "flag": late}):
+        await repo.audit("payment_flagged", {**meta, "flag": late, "amount_paise": amount})
+        return await _flag_order(repo, {**pay, "flag": late}, late)
+    return "ignored"
+
+
+async def _settle_paid(repo: TenantRepo, pay: dict, fresh: bool) -> str:
+    """A correctly paid attempt: mark the order paid and release it if presence allows. Safe to run again.
+    If the order expired meanwhile (the sweep can cancel it a moment after the payment landed), flag it instead:
+    money was taken, so billing must refund or release it."""
+    await repo.update_where("orders", pay["order_id"], {"state": PENDING_PAYMENT, "payment_id": pay["_id"]}, {"payment_status": PAID})
+    if await release_if_ready(repo, pay["order_id"]):
+        return "paid"
+    o = await repo.get("orders", pay["order_id"])
+    expired = o["state"] == CANCELLED and not o.get("cancelled_by")  # cancelled by the expiry sweep, not by staff
+    if expired and o.get("payment_flag") is None:
+        if await repo.update_where("online_payments", pay["_id"], {"status": PAID, "flag": None}, {"flag": PAID_AFTER_EXPIRY}):
+            await repo.audit("payment_flagged", {"payment_id": pay["_id"], "order_id": pay["order_id"], "order_number": pay["order_number"],
+                                                 "flag": PAID_AFTER_EXPIRY, "amount_paise": pay["received_paise"]})
+        return await _flag_order(repo, {**pay, "flag": PAID_AFTER_EXPIRY}, PAID_AFTER_EXPIRY)
+    return "paid" if fresh else "ignored"  # a repeat only reports "paid" when it released the order itself
+
+
+async def _flag_order(repo: TenantRepo, pay: dict, flag: str) -> str:
+    """The order side of a flagged payment: held (never released automatically) and marked for billing.
+    Idempotent, so a redelivery after a crash between the payment update and this one completes it."""
+    for _ in range(3):  # the order may change state concurrently (expiry sweep); retry on the fresh state
+        o = await repo.get("orders", pay["order_id"])
+        if o.get("payment_flag") == flag and o.get("payment_id") == pay["_id"]:
+            return "ignored"  # done by an earlier delivery
+        hold = {"state": PAYMENT_HOLD} if o["state"] == PENDING_PAYMENT else {}
+        if await repo.update_where("orders", o["_id"], {"state": o["state"]},
+                                   {**hold, "payment_status": PAID, "payment_flag": flag, "payment_id": pay["_id"]}):
             P.publish(repo, "payment_flagged")
             return "flagged"
-        return "ignored"
-    if p["flag"]:
-        await repo.update_where("orders", p["order_id"], {"state": PENDING_PAYMENT},
-                                {"state": PAYMENT_HOLD, "payment_status": PAID, "payment_flag": AMOUNT_MISMATCH})
-        await repo.audit("payment_flagged", {**meta, "flag": AMOUNT_MISMATCH, "amount_paise": amount, "expected_paise": p["amount_paise"]})
-        P.publish(repo, "payment_flagged")
-        return "flagged"
-    await repo.update("orders", p["order_id"], {"payment_status": PAID})
-    await repo.audit("payment_received", {**meta, "amount_paise": amount})
-    await release_if_ready(repo, p["order_id"])
-    return "paid"
+    raise RuntimeError("order kept changing while flagging a payment")  # the gateway redelivers; the next try finishes
 
 
 # ---------------- billing actions on flagged payments ----------------
@@ -163,14 +188,24 @@ async def _flagged(repo: TenantRepo, payment_id: str) -> dict:
 
 
 async def refund_flagged(repo: TenantRepo, payment_id: str, reason: str) -> dict:
+    """Refund a flagged payment. The payment is marked refunded only AFTER the gateway accepted the refund.
+    While the gateway call runs, `refund_pending` blocks a second refund and a release. If the server dies mid-way
+    the pending mark stays (shown to billing, never refunded twice); reconciliation with the gateway clears it."""
     p = await _flagged(repo, payment_id)
+    if p.get("refund_pending"):
+        raise HTTPException(status_code=409, detail="A refund for this payment is already in progress.")
     amount = p["received_paise"] - p["refunded_paise"]
-    upd = await repo.modify("online_payments", payment_id, {"resolved": False, "refunded_paise": p["refunded_paise"]},
-                            {"$set": {"resolved": True, "resolution": "REFUNDED"}, "$inc": {"refunded_paise": amount},
-                             "$push": {"refunds": {"amount_paise": amount, "reason": reason, "at": utcnow(), "by": repo.p.email}}})
-    if not upd:
+    pending = {"key": new_id(), "amount_paise": amount, "reason": reason, "at": utcnow(), "by": repo.p.email}
+    if not await repo.modify("online_payments", payment_id, {"resolved": False, "refund_pending": None}, {"$set": {"refund_pending": pending}}):
         raise HTTPException(status_code=409, detail="This payment was just handled by someone else.")
-    await get_provider().refund(p["provider_ref"], amount)
+    try:
+        refund_ref = await get_provider().refund(p["provider_ref"], amount)
+    except Exception:
+        await repo.modify("online_payments", payment_id, {"refund_pending.key": pending["key"]}, {"$unset": {"refund_pending": ""}})
+        raise HTTPException(status_code=502, detail="The refund didn't go through, so nothing was refunded. Please try again.")
+    upd = await repo.modify("online_payments", payment_id, {"refund_pending.key": pending["key"]},
+                            {"$set": {"resolved": True, "resolution": "REFUNDED"}, "$inc": {"refunded_paise": amount}, "$unset": {"refund_pending": ""},
+                             "$push": {"refunds": {"amount_paise": amount, "reason": reason, "at": pending["at"], "by": pending["by"], "provider_refund_ref": refund_ref}}})
     await repo.update_where("orders", p["order_id"], {"state": PAYMENT_HOLD}, {"state": CANCELLED, "cancel_reason": f"Refunded: {reason}"})
     await repo.audit("payment_refunded", {"payment_id": payment_id, "order_number": p["order_number"], "amount_paise": amount, "reason": reason})
     return upd
@@ -184,10 +219,14 @@ async def release_flagged(repo: TenantRepo, payment_id: str) -> dict:
     s = await repo.get("table_sessions", p["session_id"])
     if s["status"] not in ("open", "expired", "correcting"):
         raise HTTPException(status_code=409, detail="This table is already billed. Refund the payment instead.")
+    # Claim the payment first (a refund in progress blocks it), then the order; undo the claim if the order moved.
+    if not await repo.update_where("online_payments", payment_id, {"resolved": False, "refund_pending": None}, {"resolved": True, "resolution": "RELEASED"}):
+        raise HTTPException(status_code=409, detail="This payment was just handled by someone else.")
     o = await repo.update_where("orders", p["order_id"], {"state": {"$in": [PAYMENT_HOLD, CANCELLED]}},
                                 {"state": RELEASED, "presence": P.STAFF_CONFIRMED, "presence_ok": True, "cancel_reason": None, "decided_at": utcnow()})
-    if not o or not await repo.update_where("online_payments", payment_id, {"resolved": False}, {"resolved": True, "resolution": "RELEASED"}):
-        raise HTTPException(status_code=409, detail="This payment was just handled by someone else.")
+    if not o:
+        await repo.update_where("online_payments", payment_id, {"resolution": "RELEASED"}, {"resolved": False, "resolution": None})
+        raise HTTPException(status_code=409, detail="This order can't be released any more. Refund the payment instead.")
     o = await release_tickets(repo, o)
     await P.on_released(repo, o["session_id"], await repo.get("session_members", o["member_id"]), P.STAFF_CONFIRMED)
     await repo.audit("payment_released", {"payment_id": payment_id, "order_number": o["number"], "flag": p["flag"]})
