@@ -23,6 +23,17 @@ export function setCsrfToken(token: string | null) {
 
 export type Role = "owner" | "admin" | "billing" | "counter_staff" | "platform_super_admin";
 
+// S1: the restaurant's plan and whether customers can order by QR right now.
+export type Access = {
+  plan: "trial" | "paid" | "comp";
+  trial_ends_at: string | null;
+  paid_until: string | null;
+  days_left: number | null;
+  email_verified: boolean;
+  live: boolean;
+  blockers: ("suspended" | "email_unverified" | "trial_ended" | "subscription_ended")[];
+};
+
 export type Me = {
   id: string;
   tenant_id: string | null;
@@ -38,6 +49,7 @@ export type Me = {
   tenant_font?: string | null;
   tenant_theme?: ResolvedTheme | null;
   csrf_token?: string | null;
+  tenant_access?: Access | null;
 };
 
 export type Tenant = {

@@ -12,7 +12,8 @@ from tests.test_payments import deliver, expire_now, pay_first_order, ref_of, st
 from app_core.payment_provider import FAILED_EVENT
 
 GOOD = dict(app_env="production", payment_provider="real_upi", mock_upi_dev_page=False,
-            mock_upi_webhook_secret="9f2c4e7a1b3d5f60718293a4b5c6d7e8f9a0b1c2", jwt_secret="4d1e8a7c2b9f6e3d0a5c8b1e4f7a2d9c6b3e0f1a")
+            mock_upi_webhook_secret="9f2c4e7a1b3d5f60718293a4b5c6d7e8f9a0b1c2", jwt_secret="4d1e8a7c2b9f6e3d0a5c8b1e4f7a2d9c6b3e0f1a",
+            email_provider="resend", resend_api_key="re_live_key")
 
 
 async def test_background_sweep_cancels_expired_orders_and_sessions_without_any_read(http):
@@ -76,6 +77,8 @@ async def test_retry_refused_after_expiry_and_for_other_devices(http):
     ({"mock_upi_dev_page": True}, "MOCK_UPI_DEV_PAGE"),
     ({"mock_upi_webhook_secret": "CHANGE_ME_generate_with_openssl_rand_hex_32"}, "webhook secret"),
     ({"jwt_secret": "short"}, "signing secret"),
+    ({"email_provider": "console"}, "EMAIL_PROVIDER"),
+    ({"resend_api_key": ""}, "RESEND_API_KEY"),
 ])
 def test_production_guard_refuses_unsafe_config(bad, reason):
     s = SimpleNamespace(**{**GOOD, **bad})

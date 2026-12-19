@@ -1,7 +1,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Image } from "expo-image";
 import { LinearGradient } from "expo-linear-gradient";
-import { Redirect, useRouter } from "expo-router";
+import { Link, Redirect, useRouter } from "expo-router";
 import { useState } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from "react-native";
@@ -132,6 +132,10 @@ export default function Login() {
       ) : null}
 
       <Button testID="login-submit-button" label="Sign in" onPress={onSubmit} loading={formState.isSubmitting} />
+      <Text style={styles.signupText}>
+        New restaurant?{" "}
+        <Link href="/signup" style={styles.signupLink} testID="login-signup-link">Start a free 30-day trial</Link>
+      </Text>
 
       {SHOW_DEMOS ? <>
       <Text style={styles.demoTitle}>Demo accounts</Text>
@@ -236,6 +240,8 @@ const useStyles = makeStyles((c) => ({
   error: { fontSize: fontSize.sm, color: c.error },
   serverError: { backgroundColor: c.error, borderRadius: radius.md, padding: spacing.md },
   serverErrorText: { color: c.onError, fontSize: fontSize.base, fontWeight: "600" },
+  signupText: { fontSize: fontSize.base, color: c.muted, textAlign: "center" },
+  signupLink: { color: c.brandPrimary, fontWeight: "700" },
   demoTitle: { fontSize: fontSize.sm, color: c.muted, fontWeight: "700", textTransform: "uppercase", marginTop: spacing.sm },
   demoRow: { gap: spacing.sm, paddingRight: spacing.lg },
   chip: {

@@ -15,6 +15,7 @@ from pymongo import ReturnDocument
 
 from .db import db
 from .models import Principal, Role, utcnow
+from .subscriptions import is_live
 
 TENANT_COLLECTIONS = frozenset({
     "counters", "categories", "menu_items", "tables",
@@ -190,6 +191,8 @@ class PublicRepo:
         if tenant.get("suspended"):
             return "restaurant_unavailable", tenant, None
         table = await db.tables.find_one({"tenant_id": tenant["_id"], "qr_token": token})
+        if table and table.get("active", True) and not is_live(tenant):
+            return "not_live", tenant, table  # real table, but no running trial / subscription (or email unverified)
         if not table:
             retired = await db.retired_tokens.find_one({"_id": token, "tenant_id": tenant["_id"]})
             return ("rotated" if retired else "invalid"), tenant, None
@@ -206,6 +209,56 @@ class PublicRepo:
 async def active_tenant_ids() -> list[str]:
     """For system jobs (expiry sweep): ids of non-suspended tenants; each is then accessed through its own TenantRepo."""
     return [t["_id"] for t in await db.tenants.find({"suspended": {"$ne": True}}, {"_id": 1}).to_list(10_000)]
+
+
+class SignupRepo:
+    """S1 restaurant self sign-up: creates a new tenant and its first owner (no principal exists yet), and
+    handles the owner's email verification codes. Every write names the tenant explicitly."""
+
+    async def insert_tenant(self, doc: dict) -> None:
+        await db.tenants.insert_one(doc)  # DuplicateKeyError on a taken slug
+
+    async def delete_new_tenant(self, tenant_id: str) -> None:
+        """Rollback of a sign-up that failed half-way (only ever a tenant created moments ago by this request)."""
+        await db.counters.delete_many({"tenant_id": tenant_id})
+        await db.tenants.delete_one({"_id": tenant_id, "source": "self_signup"})
+
+    async def signup_owner_exists(self, email_lower: str, phone: str) -> Optional[str]:
+        u = await db.users.find_one({"self_signup": True, "$or": [{"email_lower": email_lower}, {"phone": phone}]},
+                                    {"email_lower": 1})
+        if not u:
+            return None
+        return "email" if u["email_lower"] == email_lower else "phone"
+
+    async def insert_owner(self, tenant_id: str, doc: dict) -> None:
+        await db.users.insert_one({**doc, "tenant_id": tenant_id})  # DuplicateKeyError: one trial per email / phone
+
+    async def insert_counter(self, tenant_id: str, doc: dict) -> None:
+        await db.counters.insert_one({**doc, "tenant_id": tenant_id})
+
+    async def get_tenant(self, tenant_id: str) -> Optional[dict]:
+        return await db.tenants.find_one({"_id": tenant_id})
+
+    async def get_user(self, user_id: str) -> Optional[dict]:
+        return await db.users.find_one({"_id": user_id}, {"password_hash": 0})
+
+    # ---- email verification codes ----
+    async def add_code(self, doc: dict) -> None:
+        await db.email_codes.insert_one(doc)
+
+    async def latest_code(self, user_id: str) -> Optional[dict]:
+        return await db.email_codes.find_one({"user_id": user_id}, sort=[("created_at", -1)])
+
+    async def codes_since(self, user_id: str, since) -> int:
+        return await db.email_codes.count_documents({"user_id": user_id, "created_at": {"$gte": since}})
+
+    async def count_wrong_attempt(self, code_id: str) -> None:
+        await db.email_codes.update_one({"_id": code_id}, {"$inc": {"attempts": 1}})
+
+    async def mark_email_verified(self, user_id: str, tenant_id: str) -> None:
+        await db.users.update_one({"_id": user_id, "tenant_id": tenant_id}, {"$set": {"email_verified": True}})
+        await db.tenants.update_one({"_id": tenant_id}, {"$set": {"email_verified": True, "email_verified_at": utcnow()}})
+        await db.email_codes.delete_many({"user_id": user_id})
 
 
 class CatalogRepo:

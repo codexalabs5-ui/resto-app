@@ -28,6 +28,9 @@ PENDING_PAYMENT, PAYMENT_HOLD = "PENDING_PAYMENT", "PAYMENT_HOLD"  # pay-first: 
 PAID = "PAID"
 NOT_FOUND = {"code": "not_found", "message": "This table link isn't working. Please scan the QR code on your table again, or ask the staff."}
 
+NOT_LIVE = {"code": "not_accepting_orders",
+            "message": "This restaurant isn't taking orders through the QR code right now. Please order with the staff."}
+
 
 def not_found() -> HTTPException:
     """Same response for unknown restaurant, invalid, rotated or inactive token and suspended tenant (no data leaks)."""
@@ -40,6 +43,8 @@ async def resolve(request: Request, slug: str, token: str, lookup: bool = False)
     if lookup:
         check_invalid_budget(request)
     status, tenant, table = await PublicRepo().resolve_table(slug, token)
+    if status == "not_live":  # a valid table token, so saying so leaks nothing
+        raise HTTPException(status_code=403, detail=NOT_LIVE)
     if status != "ok":
         record_invalid(request)
         raise not_found()

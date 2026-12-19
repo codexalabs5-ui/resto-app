@@ -53,6 +53,13 @@ class Settings:
     cors_origins: list[str] = [o.strip() for o in os.environ["CORS_ORIGINS"].split(",") if o.strip()]
     # Secure flag on the session cookie. Keep "true"; browsers accept Secure cookies on http://localhost.
     cookie_secure: bool = os.environ["COOKIE_SECURE"].strip().lower() == "true"
+    # S1 restaurant self sign-up: free trial length, sign-ups allowed per client IP (slowapi syntax).
+    trial_days: int = int(os.environ["TRIAL_DAYS"])
+    signup_rate_limit: str = os.environ["SIGNUP_RATE_LIMIT"]
+    # Outgoing email (EmailProvider): "console" (dev: printed to the log) or "resend" (resend.com, needs a domain).
+    email_provider: str = os.environ["EMAIL_PROVIDER"].strip().lower()
+    email_from: str = os.environ["EMAIL_FROM"].strip()
+    resend_api_key: str = os.environ.get("RESEND_API_KEY", "").strip()
 
 
 PLACEHOLDER_MARKERS = ("change_me", "changeme", "placeholder", "secret", "example")
@@ -74,6 +81,10 @@ def production_problems(s) -> list[str]:
         problems.append("MOCK_UPI_DEV_PAGE is enabled")
     if is_placeholder(s.mock_upi_webhook_secret):
         problems.append("MOCK_UPI_WEBHOOK_SECRET (webhook secret) is a placeholder")
+    if s.email_provider == "console":
+        problems.append("EMAIL_PROVIDER is the console (dev) provider: verification emails would never be sent")
+    if s.email_provider == "resend" and not s.resend_api_key:
+        problems.append("RESEND_API_KEY is empty")
     if is_placeholder(s.jwt_secret):
         problems.append("JWT_SECRET (signing secret) is a placeholder")
     return problems

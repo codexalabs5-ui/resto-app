@@ -22,6 +22,14 @@ async def init_indexes() -> None:
     await db.users.create_index(
         [("tenant_id", 1), ("email_lower", 1)], unique=True
     )
+    # S1 self sign-up: one free trial per email and per phone (only self-signed-up owners carry self_signup=True).
+    await db.users.create_index("email_lower", unique=True, name="one_signup_per_email",
+                                partialFilterExpression={"self_signup": True})
+    await db.users.create_index("phone", unique=True, name="one_signup_per_phone",
+                                partialFilterExpression={"self_signup": True})
+    # Email verification codes (stored hashed); MongoDB deletes each one once it has expired.
+    await db.email_codes.create_index("expires_at", expireAfterSeconds=0)
+    await db.email_codes.create_index([("user_id", 1), ("created_at", -1)])
     # Audit log index for recent-first queries + TTL (7 years)
     await db.audit_logs.create_index([("tenant_id", 1), ("created_at", -1)])
     # Logged-out token IDs; MongoDB deletes each entry once the token would have expired anyway.

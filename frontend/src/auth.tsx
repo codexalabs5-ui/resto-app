@@ -6,10 +6,13 @@ import { setBrand } from "@/src/theme";
 import { storage } from "@/src/utils/storage";
 
 type Status = "loading" | "signedOut" | "signedIn";
+export type SignupForm = { restaurant_name: string; owner_name: string; email: string; phone: string; city: string; password: string };
+type SessionResponse = { access_token: string | null; csrf_token: string | null; user: Me };
 type AuthValue = {
   status: Status;
   user: Me | null;
   login: (email: string, password: string, tenantSlug?: string) => Promise<Me>;
+  signup: (form: SignupForm) => Promise<Me>;
   logout: () => Promise<void>;
   refresh: () => Promise<void>;
 };
@@ -57,8 +60,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => setUnauthorizedHandler(null);
   }, [clear]);
 
+  // Login and sign-up both return a session: HttpOnly cookie + CSRF secret on web, bearer token on phones.
+  const startSession = useCallback(async (res: SessionResponse) => {
+    if (usesCookieSession) setCsrfToken(res.csrf_token);
+    else if (res.access_token) await storage.secureSet(TOKEN_KEY, res.access_token);
+    setUser(res.user);
+    setStatus("signedIn");
+    return res.user;
+  }, []);
+
   const login = useCallback(async (email: string, password: string, tenantSlug?: string) => {
-    const res = await api<{ access_token: string | null; csrf_token: string | null; user: Me }>("/auth/login", {
+    const res = await api<SessionResponse>("/auth/login", {
       method: "POST",
       body: {
         email: email.trim(),
@@ -67,12 +79,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         mode: usesCookieSession ? "cookie" : "bearer",
       },
     });
-    if (usesCookieSession) setCsrfToken(res.csrf_token);
-    else if (res.access_token) await storage.secureSet(TOKEN_KEY, res.access_token);
-    setUser(res.user);
-    setStatus("signedIn");
-    return res.user;
-  }, []);
+    return startSession(res);
+  }, [startSession]);
+
+  const signup = useCallback(async (form: SignupForm) => {
+    const res = await api<SessionResponse>("/auth/signup", {
+      method: "POST",
+      body: { ...form, email: form.email.trim(), mode: usesCookieSession ? "cookie" : "bearer" },
+    });
+    return startSession(res);
+  }, [startSession]);
 
   // Apply the tenant's colour + font everywhere as soon as we know who is signed in.
   useEffect(() => setBrand(user?.tenant_theme), [user]);
@@ -90,7 +106,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await clear();
   }, [clear]);
 
-  const value = useMemo(() => ({ status, user, login, logout, refresh }), [status, user, login, logout, refresh]);
+  const value = useMemo(() => ({ status, user, login, signup, logout, refresh }), [status, user, login, signup, logout, refresh]);
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 

@@ -4,6 +4,7 @@ import { Pressable, RefreshControl, ScrollView, Text, useWindowDimensions, View 
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useAuth } from "@/src/auth";
+import { AccessBanner } from "@/src/components/access-banner";
 import { Icon } from "@/src/components/icon";
 import { EmptyState, RoleBadge } from "@/src/components/ui";
 import { canSee, NavKey, usesNativeTabs, WIDE_BREAKPOINT } from "@/src/navigation";
@@ -62,6 +63,7 @@ export function ScreenShell({ title, subtitle, navKey, inTabs, refreshing, onRef
         {allowed ? action : null}
         {user && !(allowed && action) ? <RoleBadge role={user.role} testID="header-role-badge" /> : null}
       </View>
+      <AccessBanner />
       {allowed && toolbar ? <View style={styles.toolbar}>{toolbar}</View> : null}
       <ScrollView
         style={styles.scroll}

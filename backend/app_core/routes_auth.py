@@ -11,7 +11,8 @@ from .auth import clear_session_cookie, current_user, issue_access_token, provid
 from .config import settings
 from .storage import public_url
 from .db import db
-from .models import LoginIn, MeOut, Principal, Role, TokenOut
+from .models import AccessOut, LoginIn, MeOut, Principal, Role, TokenOut
+from .subscriptions import access
 
 from .themes import resolve as resolve_theme
 
@@ -27,6 +28,7 @@ async def _build_me(p: Principal) -> MeOut:
     tenant_theme_preset = None
     tenant_font = None
     tenant_theme = None
+    tenant_access = None
     if p.tenant_id:
         t = await db.tenants.find_one({"_id": p.tenant_id}, {"_id": 0})
         if t:
@@ -37,6 +39,7 @@ async def _build_me(p: Principal) -> MeOut:
             tenant_theme_preset = t.get("theme_preset")
             tenant_font = t.get("font", "system")
             tenant_theme = await resolve_theme({**t, "_id": p.tenant_id})
+            tenant_access = AccessOut(**access(t))
     u = await db.users.find_one({"_id": p.user_id}, {"password_hash": 0})
     if not u:
         raise HTTPException(status_code=401, detail="User not found")
@@ -50,6 +53,7 @@ async def _build_me(p: Principal) -> MeOut:
         tenant_theme_preset=tenant_theme_preset,
         tenant_font=tenant_font,
         tenant_theme=tenant_theme,
+        tenant_access=tenant_access,
         email=u["email"],
         role=Role(u["role"]),
         name=u["name"],

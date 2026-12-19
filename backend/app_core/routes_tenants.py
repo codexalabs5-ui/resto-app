@@ -6,9 +6,10 @@ from fastapi import APIRouter, Depends, HTTPException
 from pymongo.errors import DuplicateKeyError
 
 from .auth import require_roles
-from .models import Principal, Role, TenantCreate, TenantOut, new_id, utcnow
+from .models import AccessOut, Principal, Role, TenantCreate, TenantOut, new_id, utcnow
 from .repository import PlatformRepo
 from .storage import public_url
+from .subscriptions import access, new_trial
 
 router = APIRouter()
 
@@ -24,6 +25,7 @@ def _to_out(t: dict) -> TenantOut:
         primary_color=t.get("primary_color", "#D35400"),
         suspended=t.get("suspended", False),
         created_at=t["created_at"],
+        access=AccessOut(**access(t)),
     )
 
 
@@ -51,6 +53,8 @@ async def create_tenant(
         "primary_color": body.primary_color,
         "suspended": False,
         "created_at": utcnow(),
+        "source": "platform_admin",
+        **new_trial(),  # same free trial as a self sign-up; the platform admin can change the plan (S3)
     }
     repo = PlatformRepo(p)
     try:

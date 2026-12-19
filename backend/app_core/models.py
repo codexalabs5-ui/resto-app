@@ -6,6 +6,7 @@ Requirement IDs:
 """
 
 from datetime import datetime, timezone
+import re
 from enum import Enum
 from typing import Literal, Optional
 import uuid
@@ -28,6 +29,16 @@ class PaymentMode(str, Enum):
 
 
 # ---------- Tenant ----------
+class AccessOut(BaseModel):
+    plan: Literal["trial", "paid", "comp"]
+    trial_ends_at: Optional[datetime] = None
+    paid_until: Optional[datetime] = None
+    days_left: Optional[int] = None
+    email_verified: bool
+    live: bool
+    blockers: list[str] = Field(default_factory=list)
+
+
 class TenantCreate(BaseModel):
     slug: str = Field(..., min_length=2, max_length=60, pattern=r"^[a-z0-9][a-z0-9-]*[a-z0-9]$")
     name: str = Field(..., min_length=1, max_length=120)
@@ -48,6 +59,7 @@ class TenantOut(BaseModel):
     primary_color: str
     suspended: bool = False
     created_at: datetime
+    access: Optional[AccessOut] = None  # plan + whether customers can order (S1)
 
 
 # ---------- User ----------
@@ -118,6 +130,7 @@ class MeOut(BaseModel):
     tenant_font: Optional[str] = None
     tenant_theme: Optional[dict] = None  # resolved theme for the staff dashboards
     csrf_token: Optional[str] = None  # returned to the web app (cookie session) so it can sign writes
+    tenant_access: Optional[AccessOut] = None  # plan, trial days left, go-live blockers (staff of a restaurant)
 
 
 TokenOut.model_rebuild()
@@ -142,3 +155,54 @@ def new_id() -> str:
 
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
+
+
+# ---------- S1: restaurant self sign-up ----------
+def normalize_phone(v: str) -> str:
+    """Indian mobile number as +91XXXXXXXXXX (accepts 98765 43210, 098765..., +91-98765...)."""
+    digits = "".join(ch for ch in v if ch.isdigit())
+    return "+91" + digits[-10:]
+
+
+class SignupIn(BaseModel):
+    restaurant_name: str = Field(..., min_length=2, max_length=120)
+    owner_name: str = Field(..., min_length=1, max_length=120)
+    email: EmailStr
+    phone: str = Field(..., max_length=20)
+    city: str = Field(..., min_length=1, max_length=60)
+    password: str = Field(..., min_length=8, max_length=72)
+    mode: Literal["bearer", "cookie"] = "bearer"
+
+    @field_validator("restaurant_name", "owner_name", "city")
+    @classmethod
+    def _strip(cls, v: str) -> str:
+        v = " ".join(v.split())
+        if not v:
+            raise ValueError("required")
+        return v
+
+    @field_validator("phone")
+    @classmethod
+    def _phone(cls, v: str) -> str:
+        compact = re.sub(r"[\s()-]", "", v)
+        if not re.fullmatch(r"(?:\+91|0)?[6-9]\d{9}", compact):
+            raise ValueError("Enter a 10-digit Indian mobile number")
+        return normalize_phone(compact)
+
+
+class VerifyEmailIn(BaseModel):
+    code: str = Field(..., pattern=r"^\d{6}$")
+
+
+class OnboardingStep(BaseModel):
+    key: str
+    label: str
+    done: bool
+    optional: bool = False
+
+
+class OnboardingOut(BaseModel):
+    access: AccessOut
+    steps: list[OnboardingStep]
+    complete: bool
+

@@ -7,6 +7,7 @@ import { useAuth } from "@/src/auth";
 import { Chips, ErrorBox } from "@/src/components/forms";
 import { StatusBadge, statusColors, VegMark } from "@/src/components/order-bits";
 import { ScreenShell } from "@/src/components/screen-shell";
+import { SetupChecklist } from "@/src/components/setup-checklist";
 import { EmptyState, Skeleton } from "@/src/components/ui";
 import { POLL_MS, useLiveUpdates, useNewTicketAlert } from "@/src/live";
 import { WIDE_BREAKPOINT } from "@/src/navigation";
@@ -59,6 +60,7 @@ export default function Orders() {
     <ScreenShell testID="orders-screen" title="Orders" subtitle={live ? "Live" : "Refreshing every 5 s"} navKey="orders" inTabs
       refreshing={tickets.isRefetching} onRefresh={() => void tickets.refetch()}
       toolbar={<Chips testIDPrefix="orders-counter" value={counter} onChange={setCounter} options={counterOptions} />}>
+      <SetupChecklist />
       {isCounter && counters.data && !counters.data.length ? (
         <EmptyState testID="orders-no-counter" icon="account-alert-outline" title="No counter assigned" message="Ask your manager to assign you to a counter." />
       ) : tickets.isLoading ? (
