@@ -44,17 +44,21 @@ class AuthProvider(ABC):
     """Pluggable: replace with OAuth/SSO provider; routes depend only on this."""
 
     @abstractmethod
-    async def authenticate(self, email: str, password: str, tenant_id: Optional[str]) -> Optional[Principal]:
+    async def authenticate(self, email: Optional[str], password: str, tenant_id: Optional[str],
+                           phone: Optional[str] = None) -> Optional[Principal]:
         ...
 
 
 class PasswordAuthProvider(AuthProvider):
-    async def authenticate(self, email: str, password: str, tenant_id: Optional[str]) -> Optional[Principal]:
-        q = {"email_lower": email.strip().lower(), "tenant_id": tenant_id, "disabled": {"$ne": True}}
-        u = await db.users.find_one(q)
-        if not u or not verify_password(password, u["password_hash"]):
+    async def authenticate(self, email: Optional[str], password: str, tenant_id: Optional[str],
+                           phone: Optional[str] = None) -> Optional[Principal]:
+        """Email or (USR-03) mobile number within the tenant. Invited accounts have no password until they set one."""
+        who = {"email_lower": email.strip().lower()} if email else {"phone": phone}
+        u = await db.users.find_one({**who, "tenant_id": tenant_id, "disabled": {"$ne": True}})
+        if not u or not u.get("password_hash") or not verify_password(password, u["password_hash"]):
             return None
-        return Principal(user_id=u["_id"], tenant_id=u.get("tenant_id"), role=Role(u["role"]), email=u["email"])
+        return Principal(user_id=u["_id"], tenant_id=u.get("tenant_id"), role=Role(u["role"]), email=u["email"],
+                         password_version=u.get("password_version", 0))
 
 
 provider: AuthProvider = PasswordAuthProvider()
@@ -74,6 +78,7 @@ def issue_access_token(p: Principal, mode: Literal["bearer", "cookie"] = "bearer
         "iat": int(now.timestamp()),
         "exp": int((now + timedelta(seconds=expires_in)).timestamp()),
         "jti": uuid.uuid4().hex,  # lets logout revoke this exact token
+        "pwv": p.password_version,  # S2: changes when the password does
         "mode": mode,
     }
     csrf = secrets.token_urlsafe(32) if mode == "cookie" else None
@@ -133,6 +138,9 @@ async def current_user(
     u = await db.users.find_one({"_id": claims["sub"]}, {"password_hash": 0})
     if not u or u.get("disabled"):
         raise HTTPException(status_code=401, detail="Account disabled or removed")
+    # S2: a password change or reset bumps password_version, which signs out every session issued before it.
+    if claims.get("pwv", 0) != u.get("password_version", 0):
+        raise _unauthorized("Your password was changed. Please sign in again.")
     if u.get("tenant_id"):
         t = await db.tenants.find_one({"_id": u["tenant_id"]}, {"suspended": 1})
         if not t or t.get("suspended"):
@@ -140,6 +148,7 @@ async def current_user(
     return Principal(
         user_id=u["_id"], tenant_id=u.get("tenant_id"), role=Role(u["role"]), email=u["email"],
         counter_ids=u.get("counter_ids", []), jti=claims["jti"], exp=claims["exp"], via_cookie=via_cookie, csrf=claims.get("csrf"),
+        password_version=u.get("password_version", 0),
     )
 
 

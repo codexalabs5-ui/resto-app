@@ -6,19 +6,22 @@ from datetime import timedelta
 from typing import Annotated, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator
 from pymongo.errors import DuplicateKeyError
 
+from .accounts import INVITE_HOURS, RESET_HOURS_SHARED, issue_link
 from .auth import require_roles
-from .models import AccessOut, PaymentMode, Principal, Role, TenantOut, new_id, utcnow
+from .models import (AccessLinkOut, AccessOut, PaymentMode, Principal, Role, TenantOut, check_phone, new_id, utcnow)
 from .plans import (BillingUpdate, Charge, ChargeIn, Charges, Limits, PlanIn, PlanOut, PlanPatch, charges, plan_out)
-from .repository import CatalogRepo, PlatformRepo, TenantRepo
+from .repository import AccountRepo, CatalogRepo, PlatformRepo, SignupRepo, TenantRepo
+from .routes_signup import candidate_slugs
+from .subscriptions import new_trial
 from .routes_tenants import _to_out
 from .subscriptions import COMP, PAID, TRIAL, access
 
 router = APIRouter()
 SuperAdmin = Annotated[Principal, Depends(require_roles(Role.PLATFORM_SUPER_ADMIN))]
-BILLING_EVENTS = ["tenant_created", "tenant_signed_up", "tenant_edited", "tenant_suspended", "tenant_reactivated",
+BILLING_EVENTS = ["access_link_created", "invite_accepted", "tenant_created", "tenant_signed_up", "tenant_edited", "tenant_suspended", "tenant_reactivated",
                   "billing_changed", "charge_added", "charge_removed", "email_verified"]
 
 
@@ -73,6 +76,7 @@ class OwnerOut(BaseModel):
     phone: Optional[str] = None
     role: Role
     disabled: bool = False
+    invite_pending: bool = False
 
 
 class HistoryOut(BaseModel):
@@ -143,7 +147,8 @@ async def _detail(repo: PlatformRepo, t: dict) -> TenantDetailOut:
     return TenantDetailOut(
         tenant=_to_out(t), city=t.get("city"), source=t.get("source"),
         users=[OwnerOut(id=u["_id"], name=u["name"], email=u["email"], phone=u.get("phone"), role=u["role"],
-                        disabled=u.get("disabled", False)) for u in await repo.tenant_users(t["_id"])],
+                        disabled=u.get("disabled", False), invite_pending=bool(u.get("invited_at")))
+               for u in await repo.tenant_users(t["_id"])],
         counts=await repo.tenant_counts(t["_id"], utcnow() - timedelta(days=30)),
         charges=charges(t, plan),
         history=[HistoryOut(event=h["event"], at=h["created_at"].isoformat(), by=h.get("actor_email"), meta=h.get("meta") or {})
@@ -166,6 +171,71 @@ async def edit_tenant(tenant_id: str, body: TenantEdit, p: SuperAdmin):
     await repo.audit("tenant_edited", target_tenant_id=tenant_id,
                      meta={"reason": body.reason, "before": {k: before.get(k) for k in fields}, "after": fields})
     return await _detail(repo, t)
+
+
+class NewRestaurantIn(BaseModel):
+    """S2: the platform admin adds a restaurant and its owner; the owner sets a password from an invite link."""
+    name: str = Field(..., min_length=2, max_length=120)
+    city: str = Field(..., min_length=1, max_length=60)
+    payment_mode: PaymentMode = PaymentMode.PAY_LATER_ONLY
+    owner_name: str = Field(..., min_length=1, max_length=120)
+    owner_email: EmailStr
+    owner_phone: Optional[str] = Field(None, max_length=20)
+
+    @field_validator("owner_phone")
+    @classmethod
+    def _phone(cls, v: Optional[str]) -> Optional[str]:
+        return check_phone(v)
+
+
+class NewRestaurantOut(BaseModel):
+    detail: TenantDetailOut
+    link: AccessLinkOut
+
+
+@router.post("/platform/tenants", response_model=NewRestaurantOut, status_code=201)
+async def add_restaurant(body: NewRestaurantIn, p: SuperAdmin):
+    """Creates the restaurant (free trial, like a sign-up; no email check since the platform admin vouches for it),
+    a "Kitchen" counter and the owner account, and returns the owner's one-time invite link (also emailed)."""
+    repo, signup = PlatformRepo(p), SignupRepo()
+    now = utcnow()
+    name = " ".join(body.name.split())
+    tenant = {"name": name, "vertical": "restaurant", "city": " ".join(body.city.split()), "payment_mode": body.payment_mode.value,
+              "logo_url": None, "theme_preset": "terracotta", "primary_color": "#D35400", "suspended": False, "created_at": now,
+              "source": "platform_admin", **new_trial(now)}
+    for slug in candidate_slugs(name, body.city):
+        tenant.update(_id=new_id(), slug=slug)
+        try:
+            await signup.insert_tenant(tenant)
+            break
+        except DuplicateKeyError:
+            continue
+    else:
+        raise HTTPException(status_code=409, detail="Couldn't make a restaurant code for this name. Add the area to the name.")
+    owner = {"_id": new_id(), "email": body.owner_email, "email_lower": body.owner_email.strip().lower(), "phone": body.owner_phone,
+             "role": Role.OWNER.value, "name": " ".join(body.owner_name.split()), "counter_ids": [], "disabled": False,
+             "invited_at": now, "created_at": now}
+    await signup.insert_owner(tenant["_id"], owner)
+    await signup.insert_counter(tenant["_id"], {"_id": new_id(), "name": "Kitchen", "name_lower": "kitchen", "active": True, "created_at": now})
+    owner["tenant_id"] = tenant["_id"]
+    link = await issue_link(owner, "invite", by=p.user_id, hours=INVITE_HOURS, restaurant=tenant)
+    await repo.audit("tenant_created", target_tenant_id=tenant["_id"], meta={"slug": tenant["slug"], "owner_email": body.owner_email})
+    return NewRestaurantOut(detail=await _detail(repo, await repo.get_tenant(tenant["_id"])), link=link)
+
+
+@router.post("/platform/tenants/{tenant_id}/users/{user_id}/access-link", response_model=AccessLinkOut)
+async def tenant_user_link(tenant_id: str, user_id: str, p: SuperAdmin):
+    """Support: a fresh invite (never set a password) or reset link for one of a restaurant's users, e.g. a locked-out owner."""
+    repo = PlatformRepo(p)
+    t = await _tenant(repo, tenant_id)
+    u = next((x for x in await repo.tenant_users(tenant_id) if x["_id"] == user_id), None)
+    if not u:
+        raise HTTPException(status_code=404, detail="User not found")
+    invite = await AccountRepo().password_hash(user_id) is None
+    link = await issue_link(u, "invite" if invite else "reset", by=p.user_id, hours=INVITE_HOURS if invite else RESET_HOURS_SHARED,
+                            restaurant=t)
+    await repo.audit("access_link_created", target_tenant_id=tenant_id, meta={"user_id": user_id, "purpose": link.purpose})
+    return link
 
 
 @router.put("/platform/tenants/{tenant_id}/billing", response_model=TenantDetailOut)

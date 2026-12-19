@@ -4,12 +4,13 @@ import { ReactNode, useState } from "react";
 import { Text, View } from "react-native";
 
 import { accessLabel } from "@/src/access";
-import { api, Charge, formatPaise, paiseToInput, parseRupees, Plan, ROLE_LABEL, Tenant, TenantDetail } from "@/src/api";
+import { AccessLink, api, Charge, formatPaise, paiseToInput, parseRupees, Plan, ROLE_LABEL, Tenant, TenantDetail } from "@/src/api";
 import { Chips, Confirm, ErrorBox, Field, Sheet, SmallButton } from "@/src/components/forms";
 import { ScreenShell } from "@/src/components/screen-shell";
+import { ShareLinkSheet } from "@/src/components/share-link";
 import { Button, EmptyState, Skeleton } from "@/src/components/ui";
 import { fontSize, makeStyles, radius, spacing, useTheme } from "@/src/theme";
-import { toastOk } from "@/src/toast";
+import { toastError, toastOk } from "@/src/toast";
 
 type Sheets = "access" | "price" | "charge" | "edit" | "suspend" | null;
 const DAY = 86_400_000;
@@ -20,6 +21,7 @@ const EVENT: Record<string, string> = {
   tenant_signed_up: "Signed up", tenant_created: "Created by platform admin", tenant_edited: "Details edited",
   tenant_suspended: "Suspended", tenant_reactivated: "Reactivated", billing_changed: "Plan / access changed",
   charge_added: "Charge added", charge_removed: "Charge removed", email_verified: "Email verified",
+  access_link_created: "Password link sent", invite_accepted: "Invite accepted (password set)",
 };
 
 // S3a: one restaurant in the platform admin console: access (trial / paid / free), plan, price, discount,
@@ -29,6 +31,17 @@ export default function Restaurant() {
   const styles = useStyles();
   const { colors } = useTheme();
   const [sheet, setSheet] = useState<Sheets>(null);
+  const [share, setShare] = useState<{ link: AccessLink; name: string; phone: string | null } | null>(null);
+  const qc = useQueryClient();
+  const sendLink = async (u: TenantDetail["users"][number]) => {
+    try {
+      const link = await api<AccessLink>(`/platform/tenants/${id}/users/${u.id}/access-link`, { method: "POST" });
+      void qc.invalidateQueries({ queryKey: ["tenant", id] });
+      setShare({ link, name: u.name, phone: u.phone });
+    } catch (e) {
+      toastError(e);
+    }
+  };
   const q = useQuery({ queryKey: ["tenant", id], queryFn: () => api<TenantDetail>(`/platform/tenants/${id}`) });
   const d = q.data;
 
@@ -92,7 +105,16 @@ export default function Restaurant() {
           {d.counts.tables} tables · {d.counts.staff} staff · {d.counts.counters} counters · {d.counts.menu_items} menu items · {d.counts.orders_30d} orders in 30 days
         </Text>
         {d.users.map((u) => (
-          <Text key={u.id} style={styles.user}>{u.name} · {ROLE_LABEL[u.role]} · {u.email}{u.phone ? ` · ${u.phone}` : ""}{u.disabled ? " · disabled" : ""}</Text>
+          <View key={u.id} style={styles.chargeRow}>
+            <Text style={[styles.user, styles.flex1]}>
+              {u.name} · {ROLE_LABEL[u.role]} · {u.email}{u.phone ? ` · ${u.phone}` : ""}{u.disabled ? " · disabled" : ""}
+              {u.invite_pending ? " · invite not accepted yet" : ""}
+            </Text>
+            {!u.disabled ? (
+              <SmallButton testID={`restaurant-user-link-${u.email}`} icon={u.invite_pending ? "email-fast-outline" : "lock-reset"}
+                label={u.invite_pending ? "Invite link" : "Reset link"} onPress={() => void sendLink(u)} />
+            ) : null}
+          </View>
         ))}
         <View style={styles.actions}>
           <SmallButton testID="restaurant-edit-button" icon="pencil-outline" label="Edit details" onPress={() => setSheet("edit")} />
@@ -113,6 +135,7 @@ export default function Restaurant() {
       {sheet === "charge" ? <ChargeSheet tenantId={t.id} onClose={() => setSheet(null)} /> : null}
       {sheet === "edit" ? <EditSheet d={d} onClose={() => setSheet(null)} /> : null}
       {sheet === "suspend" ? <SuspendConfirm tenant={t} onClose={() => setSheet(null)} /> : null}
+      {share ? <ShareLinkSheet link={share.link} name={share.name} phone={share.phone} restaurantCode={t.slug} onClose={() => setShare(null)} /> : null}
     </ScreenShell>
   );
 }
@@ -320,6 +343,7 @@ const useStyles = makeStyles((c) => ({
   totalAmt: { fontSize: fontSize.lg, fontWeight: "800", color: c.brandPrimary },
   chargeRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
   user: { fontSize: fontSize.base, color: c.onSurface },
+  flex1: { flex: 1 },
   hist: { gap: 2, paddingVertical: spacing.xs, borderBottomWidth: 1, borderBottomColor: c.divider },
   histTitle: { fontSize: fontSize.base, color: c.onSurface, fontWeight: "600" },
 }));

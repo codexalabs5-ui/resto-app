@@ -53,7 +53,7 @@ export type TenantRow = Tenant & {
 };
 export type TenantDetail = {
   tenant: Tenant; city: string | null; source: string | null;
-  users: { id: string; name: string; email: string; phone: string | null; role: Role; disabled: boolean }[];
+  users: { id: string; name: string; email: string; phone: string | null; role: Role; disabled: boolean; invite_pending: boolean }[];
   counts: { tables: number; staff: number; counters: number; menu_items: number; orders_30d: number };
   charges: Charges;
   history: { event: string; at: string; by: string | null; meta: Record<string, unknown> }[];
@@ -76,7 +76,12 @@ export type Me = {
   tenant_theme?: ResolvedTheme | null;
   csrf_token?: string | null;
   tenant_access?: Access | null;
+  phone?: string | null;
+  must_change_password?: boolean;
 };
+
+// S2: a one-time link to share: "invite" sets a first password, "reset" a new one.
+export type AccessLink = { url: string; purpose: "invite" | "reset"; expires_at: string; emailed: boolean };
 
 export type Tenant = {
   id: string;
@@ -97,8 +102,10 @@ export type User = {
   email: string;
   role: Role;
   name: string;
+  phone: string | null;
   counter_ids: string[];
   disabled: boolean;
+  invite_pending: boolean;
   created_at: string;
 };
 

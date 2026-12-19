@@ -17,6 +17,7 @@ from .subscriptions import access
 from .themes import resolve as resolve_theme
 
 router = APIRouter()
+BAD_LOGIN = "Incorrect email or mobile number, password, or restaurant code"
 limiter = Limiter(key_func=get_remote_address)
 
 
@@ -58,6 +59,8 @@ async def _build_me(p: Principal) -> MeOut:
         role=Role(u["role"]),
         name=u["name"],
         counter_ids=u.get("counter_ids", []),
+        phone=u.get("phone"),
+        must_change_password=bool(u.get("must_change_password")),
         csrf_token=p.csrf if p.via_cookie else None,
     )
 
@@ -67,6 +70,7 @@ async def _build_me(p: Principal) -> MeOut:
 async def login(request: Request, response: Response, body: LoginIn):
     # Resolve tenant_id from slug (tenant_slug omitted => platform super-admin login)
     tenant_id = None
+    who = body.email.lower() if body.email else body.phone
     if body.tenant_slug:
         t = await db.tenants.find_one({"slug": body.tenant_slug}, {"_id": 1, "suspended": 1})
         if not t:
@@ -75,32 +79,36 @@ async def login(request: Request, response: Response, body: LoginIn):
                 {
                     "event": "login_failure",
                     "reason": "unknown_tenant",
-                    "email": body.email.lower(),
+                    "email": who,
                     "created_at": datetime.now(timezone.utc),
                     "ip": request.client.host if request.client else None,
                 }
             )
-            raise HTTPException(status_code=401, detail="Incorrect email, password, or tenant")
+            raise HTTPException(status_code=401, detail=BAD_LOGIN)
         if t.get("suspended"):
             raise HTTPException(status_code=403, detail="Tenant is suspended")
         tenant_id = t["_id"]
 
-    p = await provider.authenticate(body.email, body.password, tenant_id)
+    p = await provider.authenticate(body.email, body.password, tenant_id, phone=body.phone)
     await db.audit_logs.insert_one(
         {
             "event": "login_success" if p else "login_failure",
-            "email": body.email.lower(),
+            "email": who,
             "tenant_id": tenant_id,
             "created_at": datetime.now(timezone.utc),
             "ip": request.client.host if request.client else None,
         }
     )
     if not p:
-        raise HTTPException(status_code=401, detail="Incorrect email, password, or tenant")
+        raise HTTPException(status_code=401, detail=BAD_LOGIN)
+    return await session_out(p, body.mode, response)
 
-    token, expires_in, csrf = issue_access_token(p, body.mode)
+
+async def session_out(p: Principal, mode: str, response: Response) -> TokenOut:
+    """A new session for login, sign-up and set/change password."""
+    token, expires_in, csrf = issue_access_token(p, mode)
     me = await _build_me(p)
-    if body.mode == "cookie":
+    if mode == "cookie":
         # Web: the JWT only ever travels in the HttpOnly cookie; page scripts get just the CSRF secret.
         set_session_cookie(response, token, expires_in)
         me.csrf_token = csrf

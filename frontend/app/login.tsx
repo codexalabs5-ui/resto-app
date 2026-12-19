@@ -22,7 +22,10 @@ const schema = z.object({
     .string()
     .trim()
     .regex(/^$|^[a-z0-9][a-z0-9-]*[a-z0-9]$/i, "Use the restaurant code, e.g. spice-route"),
-  email: z.string().trim().email("Enter a valid email"),
+  email: z
+    .string()
+    .trim()
+    .refine((v) => /^\S+@\S+\.\S+$/.test(v) || /^(?:\+91[\s-]?|0)?[6-9]\d{4}[\s-]?\d{5}$/.test(v), "Enter your email or 10-digit mobile number"),
   password: z.string().min(1, "Enter your password"),
 });
 type FormValues = z.infer<typeof schema>;
@@ -110,8 +113,8 @@ export default function Login() {
         { placeholder: "spice-route", testID: "login-tenant-input" },
         "Leave blank if you're a platform admin.",
       )}
-      {field("email", "Email", {
-        placeholder: "you@restaurant.com",
+      {field("email", "Email or mobile number", {
+        placeholder: "you@restaurant.com or 98765 43210",
         keyboardType: "email-address",
         textContentType: "username",
         testID: "login-email-input",
@@ -132,6 +135,7 @@ export default function Login() {
       ) : null}
 
       <Button testID="login-submit-button" label="Sign in" onPress={onSubmit} loading={formState.isSubmitting} />
+      <Link href="/forgot-password" style={styles.forgot} testID="login-forgot-link">Forgot password?</Link>
       <Text style={styles.signupText}>
         New restaurant?{" "}
         <Link href="/signup" style={styles.signupLink} testID="login-signup-link">Start a free 30-day trial</Link>
@@ -240,6 +244,7 @@ const useStyles = makeStyles((c) => ({
   error: { fontSize: fontSize.sm, color: c.error },
   serverError: { backgroundColor: c.error, borderRadius: radius.md, padding: spacing.md },
   serverErrorText: { color: c.onError, fontSize: fontSize.base, fontWeight: "600" },
+  forgot: { color: c.brandPrimary, fontWeight: "600", fontSize: fontSize.base, textAlign: "center" },
   signupText: { fontSize: fontSize.base, color: c.muted, textAlign: "center" },
   signupLink: { color: c.brandPrimary, fontWeight: "700" },
   demoTitle: { fontSize: fontSize.sm, color: c.muted, fontWeight: "700", textTransform: "uppercase", marginTop: spacing.sm },

@@ -11,7 +11,7 @@ from enum import Enum
 from typing import Literal, Optional
 import uuid
 
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 
 
 class Role(str, Enum):
@@ -64,28 +64,56 @@ class TenantOut(BaseModel):
 
 
 # ---------- User ----------
+def check_password(v: str) -> str:
+    if any(ord(c) < 32 for c in v):
+        raise ValueError("password contains control characters")
+    if len(v.encode()) > 72:  # bcrypt input limit
+        raise ValueError("password is too long")
+    return v
+
+
+def check_phone(v: Optional[str]) -> Optional[str]:
+    """Indian mobile number, stored as +91XXXXXXXXXX (accepts 98765 43210, 098765..., +91-98765...)."""
+    if v is None or not v.strip():
+        return None
+    compact = re.sub(r"[\s()-]", "", v)
+    if not re.fullmatch(r"(?:\+91|0)?[6-9]\d{9}", compact):
+        raise ValueError("Enter a 10-digit Indian mobile number")
+    return normalize_phone(compact)
+
+
 class UserCreate(BaseModel):
+    """S2: leave password out to create an invited account (the person sets their own password from a one-time
+    link). If the owner/admin types a temporary password instead, it must be changed at first sign-in."""
     email: EmailStr
-    password: str = Field(..., min_length=8, max_length=72)
+    password: Optional[str] = Field(None, min_length=8, max_length=72)
     role: Role
     name: str = Field(..., min_length=1, max_length=120)
+    phone: Optional[str] = Field(None, max_length=20)
     counter_ids: list[str] = Field(default_factory=list)
 
     @field_validator("password")
     @classmethod
-    def _no_control_chars(cls, v: str) -> str:
-        if any(ord(c) < 32 for c in v):
-            raise ValueError("password contains control characters")
-        if len(v.encode()) > 72:  # bcrypt input limit
-            raise ValueError("password is too long")
-        return v
+    def _password(cls, v: Optional[str]) -> Optional[str]:
+        return v if v is None else check_password(v)
+
+    @field_validator("phone")
+    @classmethod
+    def _phone(cls, v: Optional[str]) -> Optional[str]:
+        return check_phone(v)
 
 
 class UserPatch(BaseModel):
     name: Optional[str] = Field(None, min_length=1, max_length=120)
+    phone: Optional[str] = Field(None, max_length=20)  # "" clears it
     role: Optional[Role] = None
     counter_ids: Optional[list[str]] = None
     disabled: Optional[bool] = None
+
+    @field_validator("phone")
+    @classmethod
+    def _phone(cls, v: Optional[str]) -> Optional[str]:
+        return "" if v is not None and not v.strip() else check_phone(v)
 
 
 class UserOut(BaseModel):
@@ -94,18 +122,62 @@ class UserOut(BaseModel):
     email: EmailStr
     role: Role
     name: str
+    phone: Optional[str] = None
     counter_ids: list[str] = Field(default_factory=list)
     disabled: bool = False
+    invite_pending: bool = False  # S2: invited, hasn't set a password yet
     created_at: datetime
+
+
+class AccessLinkOut(BaseModel):
+    """S2: a one-time link to share (WhatsApp / copy): `invite` sets a first password, `reset` a new one."""
+    url: str
+    purpose: Literal["invite", "reset"]
+    expires_at: datetime
+    emailed: bool = False
+
+
+class UserCreatedOut(UserOut):
+    link: Optional[AccessLinkOut] = None  # present for invited accounts
+
+
+class SetPasswordIn(BaseModel):
+    token: str = Field(..., min_length=20, max_length=200)
+    password: str = Field(..., min_length=8, max_length=72)
+    mode: Literal["bearer", "cookie"] = "bearer"
+
+    _pw = field_validator("password")(check_password)
+
+
+class ChangePasswordIn(BaseModel):
+    current_password: str = Field(..., min_length=1, max_length=72)
+    new_password: str = Field(..., min_length=8, max_length=72)
+
+    _pw = field_validator("new_password")(check_password)
+
+
+class ForgotPasswordIn(BaseModel):
+    email: EmailStr
+    tenant_slug: Optional[str] = Field(None, max_length=60)  # omitted => platform admin
 
 
 # ---------- Auth ----------
 class LoginIn(BaseModel):
-    email: EmailStr
+    """Sign in with email OR (S2, USR-03) mobile number, plus password."""
+    email: Optional[EmailStr] = None
+    phone: Optional[str] = Field(None, max_length=20)
     password: str
     tenant_slug: Optional[str] = None  # omitted => platform super-admin login
     # "cookie" (web): token goes in an HttpOnly cookie, never in the body. "bearer" (native apps).
     mode: Literal["bearer", "cookie"] = "bearer"
+
+    @model_validator(mode="after")
+    def _one_identifier(self):
+        if not self.email and not self.phone:
+            raise ValueError("enter your email or mobile number")
+        if self.phone:
+            self.phone = check_phone(self.phone)
+        return self
 
 
 class TokenOut(BaseModel):
@@ -131,7 +203,9 @@ class MeOut(BaseModel):
     tenant_font: Optional[str] = None
     tenant_theme: Optional[dict] = None  # resolved theme for the staff dashboards
     csrf_token: Optional[str] = None  # returned to the web app (cookie session) so it can sign writes
-    tenant_access: Optional[AccessOut] = None  # plan, trial days left, go-live blockers (staff of a restaurant)
+    tenant_access: Optional[AccessOut] = None
+    phone: Optional[str] = None
+    must_change_password: bool = False  # S2: someone else chose this password; change it before going on  # plan, trial days left, go-live blockers (staff of a restaurant)
 
 
 TokenOut.model_rebuild()
@@ -148,6 +222,7 @@ class Principal(BaseModel):
     exp: int = 0
     via_cookie: bool = False
     csrf: Optional[str] = None
+    password_version: int = 0
 
 
 def new_id() -> str:

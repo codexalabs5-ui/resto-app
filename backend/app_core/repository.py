@@ -140,7 +140,7 @@ class TenantRepo:
         )
 
     async def update_user(self, user_id: str, fields: dict) -> Optional[dict]:
-        fields = {k: v for k, v in fields.items() if k in ("name", "role", "counter_ids", "disabled")}
+        fields = {k: v for k, v in fields.items() if k in ("name", "phone", "role", "counter_ids", "disabled")}
         return await db.users.find_one_and_update(
             self._scope({"_id": user_id}), {"$set": fields},
             projection={"password_hash": 0}, return_document=ReturnDocument.AFTER,
@@ -259,6 +259,52 @@ class SignupRepo:
         await db.users.update_one({"_id": user_id, "tenant_id": tenant_id}, {"$set": {"email_verified": True}})
         await db.tenants.update_one({"_id": tenant_id}, {"$set": {"email_verified": True, "email_verified_at": utcnow()}})
         await db.email_codes.delete_many({"user_id": user_id})
+
+
+class AccountRepo:
+    """S2 one-time password links (invite / reset). A link is found by its token hash alone (the person isn't
+    signed in), and then only ever touches the one user it was issued for, inside that user's tenant."""
+
+    async def find_user(self, tenant_id: Optional[str], email_lower: str) -> Optional[dict]:
+        return await db.users.find_one({"tenant_id": tenant_id, "email_lower": email_lower}, {"password_hash": 0})
+
+    async def get_user(self, user_id: str) -> Optional[dict]:
+        return await db.users.find_one({"_id": user_id}, {"password_hash": 0})
+
+    async def password_hash(self, user_id: str) -> Optional[str]:
+        u = await db.users.find_one({"_id": user_id}, {"password_hash": 1})
+        return (u or {}).get("password_hash")
+
+    async def tenant(self, tenant_id: Optional[str]) -> Optional[dict]:
+        return await db.tenants.find_one({"_id": tenant_id}) if tenant_id else None
+
+    async def tenant_by_slug(self, slug: str) -> Optional[dict]:
+        return await db.tenants.find_one({"slug": slug})
+
+    async def add_token(self, doc: dict) -> None:
+        # one live link per user and purpose: a new link replaces the old one
+        await db.user_tokens.delete_many({"user_id": doc["user_id"], "purpose": doc["purpose"], "used_at": None})
+        await db.user_tokens.insert_one(doc)
+
+    async def token(self, token_hash: str) -> Optional[dict]:
+        return await db.user_tokens.find_one({"token_hash": token_hash})
+
+    async def use_token(self, token_id: str) -> bool:
+        r = await db.user_tokens.update_one({"_id": token_id, "used_at": None}, {"$set": {"used_at": utcnow()}})
+        return r.modified_count == 1  # compare-and-set: a link works once, even if opened twice at the same moment
+
+    async def set_password(self, user_id: str, password_hash: str) -> int:
+        """Returns the new password_version: every session issued before this one stops working."""
+        u = await db.users.find_one_and_update(
+            {"_id": user_id}, {"$set": {"password_hash": password_hash, "password_changed_at": utcnow(), "must_change_password": False},
+                               "$unset": {"invited_at": ""}, "$inc": {"password_version": 1}},
+            projection={"password_version": 1}, return_document=ReturnDocument.AFTER)
+        await db.user_tokens.delete_many({"user_id": user_id, "used_at": None})  # any other open link stops working
+        return u["password_version"]
+
+    async def audit(self, event: str, user: dict, meta: Optional[dict] = None) -> None:
+        await db.audit_logs.insert_one({"event": event, "actor_id": user["_id"], "actor_email": user["email"],
+                                        "tenant_id": user.get("tenant_id"), "meta": meta or {}, "created_at": utcnow()})
 
 
 class CatalogRepo:

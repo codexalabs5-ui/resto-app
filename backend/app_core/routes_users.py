@@ -9,7 +9,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from pymongo.errors import DuplicateKeyError
 
 from .auth import hash_password, require_roles
-from .models import Principal, Role, UserCreate, UserOut, UserPatch, new_id, utcnow
+from .accounts import INVITE_HOURS, issue_link
+from .models import Principal, Role, UserCreate, UserCreatedOut, UserOut, UserPatch, new_id, utcnow
 from .plans import enforce_limit
 from .repository import TenantRepo
 
@@ -23,7 +24,9 @@ def _to_out(u: dict) -> UserOut:
         email=u["email"],
         role=u["role"],
         name=u["name"],
+        phone=u.get("phone"),
         counter_ids=u.get("counter_ids", []),
+        invite_pending=bool(u.get("invited_at")),
         disabled=u.get("disabled", False),
         created_at=u["created_at"],
     )
@@ -37,7 +40,7 @@ async def list_users(
     return [_to_out(u) for u in await repo.list_users()]
 
 
-@router.post("/users", response_model=UserOut, status_code=201)
+@router.post("/users", response_model=UserCreatedOut, status_code=201)
 async def create_user(
     body: UserCreate,
     p: Annotated[Principal, Depends(require_roles(Role.OWNER, Role.ADMIN))],
@@ -53,19 +56,31 @@ async def create_user(
         "_id": new_id(),
         "email": body.email,
         "email_lower": body.email.strip().lower(),
-        "password_hash": hash_password(body.password),
+        "phone": body.phone,
         "role": body.role.value,
         "name": body.name,
         "counter_ids": body.counter_ids,
         "disabled": False,
         "created_at": utcnow(),
     }
+    if body.password:  # a temporary password chosen by the owner/admin: must be changed at first sign-in
+        doc.update(password_hash=hash_password(body.password), must_change_password=True)
+    else:  # S2: invited; sets their own password from a one-time link
+        doc["invited_at"] = utcnow()
     try:
         await repo.insert_user(doc)
-    except DuplicateKeyError:
-        raise HTTPException(status_code=409, detail="email already exists in this tenant")
+    except DuplicateKeyError as e:
+        raise HTTPException(status_code=409, detail=_dup_message(e))
     doc.pop("password_hash", None)
-    return _to_out(doc)
+    link = None
+    if not body.password:
+        link = await issue_link(doc, "invite", by=p.user_id, hours=INVITE_HOURS, restaurant=await repo.get_tenant())
+    await repo.audit("user_created", {"user_id": doc["_id"], "role": doc["role"], "invited": not body.password})
+    return UserCreatedOut(**_to_out(doc).model_dump(), link=link)
+
+
+def _dup_message(e: DuplicateKeyError) -> str:
+    return "This mobile number is already used by someone in this restaurant" if "phone" in str(e) else "email already exists in this tenant"
 
 
 @router.get("/users/{user_id}", response_model=UserOut)
@@ -110,7 +125,12 @@ async def update_user(
         await _check_counters(repo, fields["counter_ids"])
     if "role" in fields:
         fields["role"] = fields["role"].value
-    u = await repo.update_user(user_id, fields)
+    if fields.get("phone") == "":
+        fields["phone"] = None  # cleared
+    try:
+        u = await repo.update_user(user_id, fields)
+    except DuplicateKeyError as e:
+        raise HTTPException(status_code=409, detail=_dup_message(e))
     await repo.audit("user_updated", {"user_id": user_id, "fields": sorted(fields)})
     return _to_out(u)
 

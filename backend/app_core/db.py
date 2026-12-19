@@ -29,6 +29,13 @@ async def init_indexes() -> None:
                                 partialFilterExpression={"self_signup": True})
     # S3a price plans: names unique (case-insensitive).
     await db.plans.create_index("name_lower", unique=True)
+    # S2 one-time password links (stored hashed); expired ones are deleted by MongoDB.
+    await db.user_tokens.create_index("token_hash", unique=True)
+    await db.user_tokens.create_index("expires_at", expireAfterSeconds=0)
+    await db.user_tokens.create_index([("user_id", 1), ("purpose", 1)])
+    # USR-03 phone sign-in: a mobile number is unique within a restaurant.
+    await db.users.create_index([("tenant_id", 1), ("phone", 1)], unique=True, name="phone_unique_per_tenant",
+                                partialFilterExpression={"phone": {"$type": "string"}})
     # Email verification codes (stored hashed); MongoDB deletes each one once it has expired.
     await db.email_codes.create_index("expires_at", expireAfterSeconds=0)
     await db.email_codes.create_index([("user_id", 1), ("created_at", -1)])

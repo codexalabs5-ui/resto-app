@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRouter } from "expo-router";
 import { Text, View } from "react-native";
 
 import { api, formatPaise, ROLE_LABEL, Subscription } from "@/src/api";
@@ -12,11 +13,13 @@ import { toastError, toastOk } from "@/src/toast";
 
 export default function Settings() {
   const { user, logout } = useAuth();
+  const router = useRouter();
   const styles = useStyles();
   if (!user) return null;
   const rows: [string, string, string][] = [
     ["Name", user.name, "settings-name"],
     ["Email", user.email, "settings-email"],
+    ...(user.phone ? [["Mobile", user.phone, "settings-phone"] as [string, string, string]] : []),
     ["Role", ROLE_LABEL[user.role], "settings-role"],
     ["Restaurant", user.tenant_name ?? "Platform (all restaurants)", "settings-tenant"],
   ];
@@ -37,6 +40,7 @@ export default function Settings() {
       {["owner", "admin", "billing"].includes(user.role) ? <ServiceCharge canEdit={user.role !== "billing"} /> : null}
       {["owner", "admin", "billing"].includes(user.role) ? <PaymentSettings canEdit={user.role !== "billing"} /> : null}
       {["owner", "admin", "billing"].includes(user.role) ? <PresenceSettings canEdit={user.role !== "billing"} /> : null}
+      <Button testID="settings-change-password" label="Change password" variant="secondary" icon="lock-reset" onPress={() => router.push("/change-password")} />
       <Button testID="settings-logout-button" label="Log out" variant="danger" icon="logout" onPress={() => void logout()} />
     </ScreenShell>
   );

@@ -1,12 +1,13 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
 import { useState } from "react";
 import { Pressable, Text, TextInput, useWindowDimensions, View } from "react-native";
 
-import { api, formatPaise, Tenant, TenantRow } from "@/src/api";
+import { AccessLink, api, formatPaise, Tenant, TenantDetail, TenantRow } from "@/src/api";
 import { useAuth } from "@/src/auth";
 import { accessLabel } from "@/src/access";
-import { Chips } from "@/src/components/forms";
+import { Chips, ErrorBox, Field, Sheet } from "@/src/components/forms";
+import { ShareLinkSheet } from "@/src/components/share-link";
 import { ScreenShell } from "@/src/components/screen-shell";
 import { Button, EmptyState, Skeleton } from "@/src/components/ui";
 import { canSee, WIDE_BREAKPOINT } from "@/src/navigation";
@@ -33,6 +34,8 @@ export default function Tenants() {
   const cols = width >= WIDE_BREAKPOINT ? 2 : 1;
   const [filter, setFilter] = useState<Filter>("all");
   const [search, setSearch] = useState("");
+  const [adding, setAdding] = useState(false);
+  const [created, setCreated] = useState<{ link: AccessLink; d: TenantDetail } | null>(null);
   const q = useQuery({
     queryKey: ["tenants", filter, search.trim()],
     queryFn: () => {
@@ -55,7 +58,13 @@ export default function Tenants() {
       refreshing={q.isRefetching}
       onRefresh={() => void q.refetch()}
       toolbar={<Chips testIDPrefix="tenants-filter" value={filter} onChange={setFilter} options={FILTERS} />}
+      action={<Button testID="tenants-add-button" label="Add restaurant" icon="plus" onPress={() => setAdding(true)} />}
     >
+      {adding ? <AddRestaurantSheet onClose={() => setAdding(false)} onCreated={(r) => { setAdding(false); setCreated(r); }} /> : null}
+      {created ? (
+        <ShareLinkSheet link={created.link} name={created.d.users[0]?.name ?? "the owner"} phone={created.d.users[0]?.phone}
+          restaurantCode={created.d.tenant.slug} onClose={() => setCreated(null)} />
+      ) : null}
       <TextInput testID="tenants-search-input" value={search} onChangeText={setSearch} placeholder="Search name, code or city"
         placeholderTextColor={colors.muted} style={styles.search} autoCapitalize="none" autoCorrect={false} />
       {q.isLoading ? (
@@ -104,6 +113,49 @@ export default function Tenants() {
         </View>
       )}
     </ScreenShell>
+  );
+}
+
+const MODES: { value: Tenant["payment_mode"]; label: string }[] = [
+  { value: "PAY_LATER_ONLY", label: "Pay later only" }, { value: "BOTH", label: "UPI + Pay later" }, { value: "UPI_ONLY", label: "UPI only" },
+];
+
+// S2: the platform admin adds a restaurant and its owner. The owner gets a one-time link to set a password.
+function AddRestaurantSheet({ onClose, onCreated }: { onClose: () => void; onCreated: (r: { link: AccessLink; d: TenantDetail }) => void }) {
+  const qc = useQueryClient();
+  const [f, setF] = useState({ name: "", city: "", owner_name: "", owner_email: "", owner_phone: "" });
+  const [mode, setMode] = useState<Tenant["payment_mode"]>("PAY_LATER_ONLY");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const set = (k: keyof typeof f) => (v: string) => setF({ ...f, [k]: v });
+  const submit = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await api<{ detail: TenantDetail; link: AccessLink }>("/platform/tenants", {
+        method: "POST", body: { ...f, owner_phone: f.owner_phone.trim() || null, payment_mode: mode },
+      });
+      void qc.invalidateQueries({ queryKey: ["tenants"] });
+      onCreated({ link: r.link, d: r.detail });
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Sheet visible title="Add a restaurant" onClose={onClose} testID="add-restaurant-sheet"
+      footer={<Button testID="add-restaurant-save" label="Add restaurant" onPress={() => void submit()} loading={busy} />}>
+      <Field label="Restaurant name" value={f.name} onChangeText={set("name")} placeholder="See and Eats" testID="add-restaurant-name" />
+      <Field label="City" value={f.city} onChangeText={set("city")} placeholder="Ludhiana" testID="add-restaurant-city" />
+      <Chips label="Customer payments" testIDPrefix="add-restaurant-mode" value={mode} onChange={setMode} options={MODES} />
+      <Field label="Owner's name" value={f.owner_name} onChangeText={set("owner_name")} testID="add-restaurant-owner-name" />
+      <Field label="Owner's email" value={f.owner_email} onChangeText={set("owner_email")} keyboardType="email-address" autoCapitalize="none"
+        autoCorrect={false} testID="add-restaurant-owner-email" />
+      <Field label="Owner's mobile (optional)" value={f.owner_phone} onChangeText={set("owner_phone")} keyboardType="phone-pad"
+        placeholder="98765 43210" hint="To send the invite on WhatsApp." testID="add-restaurant-owner-phone" />
+      <ErrorBox message={error} testID="add-restaurant-error" />
+    </Sheet>
   );
 }
 

@@ -15,13 +15,13 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pymongo.errors import DuplicateKeyError
 
-from .auth import hash_password, issue_access_token, provider, require_roles, set_session_cookie
+from .auth import hash_password, provider, require_roles
 from .config import settings
 from .email import get_email
 from .models import (AccessOut, OnboardingOut, OnboardingStep, PaymentMode, Principal, Role, SignupIn, TokenOut,
                      VerifyEmailIn, new_id, utcnow)
 from .repository import SignupRepo, TenantRepo
-from .routes_auth import _build_me, limiter
+from .routes_auth import limiter, session_out
 from .subscriptions import access, new_trial
 
 router = APIRouter()
@@ -104,13 +104,7 @@ async def signup(request: Request, response: Response, body: SignupIn):
     await _send_code(repo, owner, tenant)
 
     p = await provider.authenticate(body.email, body.password, tenant["_id"])
-    token, expires_in, csrf = issue_access_token(p, body.mode)
-    me = await _build_me(p)
-    if body.mode == "cookie":
-        set_session_cookie(response, token, expires_in)
-        me.csrf_token = csrf
-        return TokenOut(access_token=None, token_type="cookie", expires_in=expires_in, csrf_token=csrf, user=me)
-    return TokenOut(access_token=token, token_type="bearer", expires_in=expires_in, user=me)
+    return await session_out(p, body.mode, response)
 
 
 async def _unverified_owner(p: Principal) -> tuple[SignupRepo, dict, dict]:

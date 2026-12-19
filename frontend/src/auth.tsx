@@ -11,8 +11,10 @@ type SessionResponse = { access_token: string | null; csrf_token: string | null;
 type AuthValue = {
   status: Status;
   user: Me | null;
-  login: (email: string, password: string, tenantSlug?: string) => Promise<Me>;
+  login: (emailOrPhone: string, password: string, tenantSlug?: string) => Promise<Me>;
   signup: (form: SignupForm) => Promise<Me>;
+  setPassword: (token: string, password: string) => Promise<Me>;
+  changePassword: (currentPassword: string, newPassword: string) => Promise<Me>;
   logout: () => Promise<void>;
   refresh: () => Promise<void>;
 };
@@ -69,11 +71,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return res.user;
   }, []);
 
-  const login = useCallback(async (email: string, password: string, tenantSlug?: string) => {
+  const login = useCallback(async (emailOrPhone: string, password: string, tenantSlug?: string) => {
+    const id = emailOrPhone.trim();
     const res = await api<SessionResponse>("/auth/login", {
       method: "POST",
       body: {
-        email: email.trim(),
+        ...(id.includes("@") ? { email: id } : { phone: id }), // USR-03: email or mobile number
         password,
         tenant_slug: tenantSlug?.trim().toLowerCase() || null,
         mode: usesCookieSession ? "cookie" : "bearer",
@@ -86,6 +89,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const res = await api<SessionResponse>("/auth/signup", {
       method: "POST",
       body: { ...form, email: form.email.trim(), mode: usesCookieSession ? "cookie" : "bearer" },
+    });
+    return startSession(res);
+  }, [startSession]);
+
+  // S2: set a password from a one-time link, or change it while signed in. Both start a fresh session
+  // (every older session of this person is signed out by the server).
+  const setPassword = useCallback(async (token: string, password: string) => {
+    const res = await api<SessionResponse>("/auth/set-password", {
+      method: "POST", body: { token, password, mode: usesCookieSession ? "cookie" : "bearer" },
+    });
+    return startSession(res);
+  }, [startSession]);
+
+  const changePassword = useCallback(async (currentPassword: string, newPassword: string) => {
+    const res = await api<SessionResponse>("/auth/change-password", {
+      method: "POST", body: { current_password: currentPassword, new_password: newPassword },
     });
     return startSession(res);
   }, [startSession]);
@@ -106,7 +125,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await clear();
   }, [clear]);
 
-  const value = useMemo(() => ({ status, user, login, signup, logout, refresh }), [status, user, login, signup, logout, refresh]);
+  const value = useMemo(
+    () => ({ status, user, login, signup, setPassword, changePassword, logout, refresh }),
+    [status, user, login, signup, setPassword, changePassword, logout, refresh],
+  );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
