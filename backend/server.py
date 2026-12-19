@@ -85,5 +85,6 @@ app.add_middleware(
     allow_credentials=True,
     allow_origins=settings.cors_origins,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type", "X-CSRF-Token"],
+    # X-Device-Token: the customer QR pages send it on every call after the first order (presence / groups).
+    allow_headers=["Authorization", "Content-Type", "X-CSRF-Token", "X-Device-Token"],
 )

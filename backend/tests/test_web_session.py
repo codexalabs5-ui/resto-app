@@ -165,6 +165,12 @@ async def test_cors_allows_only_configured_origin_with_credentials(http):
     assert r.headers["access-control-allow-origin"] == good  # exact origin, never "*"
     assert r.headers["access-control-allow-credentials"] == "true"
 
+    # The customer pages send X-Device-Token after the first order. If CORS refused it, a diner on a
+    # separately hosted web app could order once and then never see the order status again.
+    dev = {"Origin": good, "Access-Control-Request-Method": "GET", "Access-Control-Request-Headers": "x-device-token"}
+    r = await http.options("/api/public/orders?slug=spice-route&t=x", headers=dev)
+    assert r.status_code == 200 and "x-device-token" in r.headers["access-control-allow-headers"].lower()
+
     evil = "https://evil.example"
     r = await http.options("/api/auth/login", headers={"Origin": evil, **pre})
     assert r.status_code == 400

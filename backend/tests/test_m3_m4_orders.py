@@ -222,13 +222,45 @@ async def test_idempotent_order_parallel_requests_create_exactly_one(http):
 async def test_parallel_orders_share_one_open_session_with_sequential_numbers(http):
     params, table = await fresh_table(http)
     [naan] = await item_ids("spice-route", "Garlic Naan")
-    rs = await asyncio.gather(*[place(http, params, [{"item_id": naan["_id"], "qty": 1}]) for _ in range(8)])
-    assert all(r.status_code == 201 for r in rs)
-    nums = sorted(r.json()["number"] for r in rs)
+    line = [{"item_id": naan["_id"], "qty": 1}]
+    rs = await asyncio.gather(*[place(http, params, line, device=None) for _ in range(8)])  # 8 new phones at once
+    # D-29: the first released phone becomes HOST; phones that lose that race are told to join first.
+    # They are refused before a number is taken, so refusals leave no gaps.
+    ok = [r for r in rs if r.status_code == 201]
+    refused = [r for r in rs if r.status_code != 201]
+    assert ok and all(r.status_code == 403 and r.json()["detail"]["code"] == "join_required" for r in refused)
+    member_phone = ok[0].json()["device_token"]  # an approved member of the session
+    retry = await asyncio.gather(*[place(http, params, line, device=member_phone) for _ in refused])
+    assert all(r.status_code == 201 for r in retry)
+    nums = sorted(r.json()["number"] for r in ok + list(retry))
     assert nums == list(range(nums[0], nums[0] + 8))  # sequential, no gaps, no duplicates
     sessions = await db.table_sessions.find({"table_id": table["_id"]}).to_list(10)
     assert len(sessions) == 1 and sessions[0]["status"] == "open"
     assert {o["session_id"] async for o in db.orders.find({"table_id": table["_id"]})} == {sessions[0]["_id"]}
+
+
+async def test_tc_ord_07_hundred_concurrent_orders_get_unique_sequential_numbers_per_tenant(http):
+    """TC-ORD-07: 100 orders across concurrent requests (10 tables x 10), while another tenant orders at the
+    same time. Order and ticket numbers are unique, and order numbers have no gaps, per tenant."""
+    [naan] = await item_ids("spice-route", "Garlic Naan")
+    [pasta] = await item_ids("pasta-lane", "Penne Pesto")
+    ha, hb = bearer(await login_as(http, "admin", "spice-route")), bearer(await login_as(http, "admin", "pasta-lane"))
+    a_tables = [await fresh_table(http, h=ha) for _ in range(10)]
+    b_tables = [await fresh_table(http, "pasta-lane", h=hb) for _ in range(2)]
+    for params, _ in a_tables + b_tables:  # one order per table first, so each table has a phone in its session
+        first = [{"item_id": (naan if params["slug"] == "spice-route" else pasta)["_id"], "qty": 1}]
+        assert (await place(http, params, first)).status_code == 201
+    a_calls = [place(http, p, [{"item_id": naan["_id"], "qty": 1}]) for p, _ in a_tables for _ in range(10)]
+    b_calls = [place(http, p, [{"item_id": pasta["_id"], "qty": 1}]) for p, _ in b_tables for _ in range(10)]
+    rs = await asyncio.gather(*a_calls, *b_calls)
+    assert [r.status_code for r in rs] == [201] * 120
+    for slug, got in (("spice-route", rs[:100]), ("pasta-lane", rs[100:])):
+        nums = sorted(r.json()["number"] for r in got)
+        assert nums == list(range(nums[0], nums[0] + len(got))), slug  # unique, sequential, no gaps
+        tickets = [t["number"] for r in got for t in r.json()["tickets"]]
+        assert len(tickets) == len(set(tickets)), slug
+        tid = (await tenant(slug))["_id"]
+        assert await db.orders.count_documents({"tenant_id": tid, "number": {"$in": nums}}) == len(got)
 
 
 async def test_unique_indexes_one_open_session_idempotency_key_and_numbers(http):
